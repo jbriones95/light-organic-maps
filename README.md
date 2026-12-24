@@ -16,7 +16,7 @@ The latest APK is on the
 page. Open the APK on the phone to install it, or use adb:
 
 ```powershell
-adb install -r light-organic-maps-0.1.1.apk
+adb install -r light-organic-maps-0.1.2.apk
 ```
 
 The APK is signed with the public Light SDK development key. If an older copy
