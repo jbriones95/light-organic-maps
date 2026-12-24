@@ -1,8 +1,10 @@
 package dev.jbrio.lightmaps.backend
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Handler
 import android.os.Looper
@@ -587,11 +589,11 @@ object OrganicMapsBackend {
 
     private fun stopCarProjectorNow() {
         mainHandler.removeCallbacks(startCarProjectorRunnable)
-        val projector = carProjector ?: return
+        val projector = carProjector
         carProjector = null
         lastCarPulseLat = Double.NaN
         lastCarPulseLon = Double.NaN
-        projector.stop()
+        projector?.stop()
         clearCarMapFrame()
         if (!_state.value.isNavigating && !uiVisible) {
             runCatching { organicMaps?.locationHelper?.stop() }
@@ -778,6 +780,10 @@ object OrganicMapsBackend {
         val om = organicMaps ?: return
         if (!locationPermissionGranted) return
         if (!_state.value.backendReady) return
+        val ctx = context ?: return
+        val fine = ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return
         runCatching {
             if (Map.isEngineCreated()) {
                 om.locationHelper.resumeLocationInForeground()
@@ -1723,7 +1729,7 @@ object OrganicMapsBackend {
         val controller = RoutingController.get()
         val stillNavigating = runCatching { controller.isNavigating }.getOrDefault(false)
         if (!stillNavigating) {
-            finishNavigation(if (snapshot.route is RouteState.Navigating) "You have arrived" else null)
+            finishNavigation("You have arrived")
             return
         }
         // Live guidance, not the snapshot cached when the route was built.

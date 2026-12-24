@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
     <!--
       String keys requested through JNI by the Organic Maps SDK's duration and
       speed formatters (Utils.getStringValueByKey). The upstream SDK module

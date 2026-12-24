@@ -35,7 +35,7 @@ fun mapHostContainer(viewContext: Context, mapView: MapView): FrameLayout {
     )
     val density = viewContext.resources.displayMetrics.density
     val attribution = TextView(viewContext).apply {
-        text = "© OpenStreetMap contributors\nOrganic Maps"
+        text = viewContext.getString(R.string.maps_attribution)
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
         setLineSpacing(0f, 0.95f)

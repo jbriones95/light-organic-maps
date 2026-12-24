@@ -1,5 +1,6 @@
 package dev.jbrio.lightmaps.backend
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -32,11 +33,13 @@ class MapsForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    // Held for the foreground service lifetime and released in onDestroy.
+    @SuppressLint("WakelockTimeout")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_maps_notification)
             .setContentTitle("Light Organic Maps")
-            .setContentText("Navigation active")
+            .setContentText("Navigation or car map active")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_NAVIGATION)

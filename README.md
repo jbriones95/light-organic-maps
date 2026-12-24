@@ -81,9 +81,10 @@ screen.
   validates its sources, so it does not import Android `Context` or Organic
   Maps types directly.
 - `maps-backend` wraps the Organic Maps SDK and exposes one `StateFlow` of
-  `MapsSnapshot` to the phone UI and the car endpoint. `OrganicMapHostHolder`
-  keeps one active `MapView` and `MapController` for the process; guidance
-  expands the warm view inline rather than recreating its surface.
+  `MapsSnapshot` to the phone UI, plus a thread-safe latest-frame holder for
+  the car endpoint. `OrganicMapHostHolder` keeps one active `MapView` and
+  `MapController` for the process; guidance expands the warm view inline rather
+  than recreating its surface.
 - `third_party/organicmaps` contains the Organic Maps SDK sources, engine
   assets, world maps and native libraries as local Gradle modules.
 
@@ -143,7 +144,9 @@ Organic Maps.
 
 Map frame fields (`map_image`, `map_revision`, `map_mime`, `speed_mps`,
 `speed_limit_mps`) and guidance text fields are described in the Light Car
-protocol documentation.
+protocol documentation. State requests and commands may include
+`map_known_revision`; when it matches `map_revision`, the reply omits the
+unchanged `map_image` bytes.
 
 ## Build
 

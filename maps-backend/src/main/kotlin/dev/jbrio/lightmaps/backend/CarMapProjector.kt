@@ -358,7 +358,10 @@ internal class CarMapProjector(
             runCatching { thread.quitSafely() }
             runCatching { thread.join(WORKER_JOIN_MS) }
         }
-        runCatching { bitmap.recycle() }
+        // A slow encoder may still be holding the bitmap when join times out.
+        if (thread == null || !thread.isAlive) {
+            runCatching { bitmap.recycle() }
+        }
         map = null
         reader = null
         surface = null
