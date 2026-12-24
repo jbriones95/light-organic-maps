@@ -1,0 +1,205 @@
+# Light Organic Maps
+
+Light Organic Maps is an offline maps and navigation tool for the Light Phone
+III. It combines the [Light SDK](https://github.com/lightphone/light-sdk)
+interface with the [Organic Maps](https://organicmaps.app) engine and presents
+search and guidance in the style of LightOS's built-in Directions tool.
+
+It also implements the Light Car app protocol (`NAVIGATION`), so it can project
+its map and guidance to a car head unit when
+[Light Car](https://github.com/jbriones95/light-car) is installed.
+
+## Download
+
+The latest APK is on the
+[Releases](https://github.com/jbriones95/light-organic-maps/releases/latest)
+page. Open the APK on the phone to install it, or use adb:
+
+```powershell
+adb install -r light-organic-maps-0.1.0.apk
+```
+
+The APK is signed with the public Light SDK development key. If an older copy
+signed with a different key is installed, uninstall it first.
+
+## Features
+
+- Offline vector maps, place search, region downloads, routing and location
+  through Organic Maps.
+- Driving, transit, walking and cycling routes. Transit routes list their
+  walking and ride legs instead of turn-by-turn guidance.
+- Spoken turn instructions through the phone's Android TextToSpeech engine
+  while navigating, with a Voice guidance setting.
+- Directions-style screens for the route form, search, recents, offline maps,
+  route details, navigation, turn steps and the map.
+- A Light Car endpoint that shows map frames and guidance on the car screen,
+  accepts car search and map gestures, and starts navigation from a result.
+
+## Screens
+
+The map opens as its own page from the route form and planning screens, and
+expands inline during guidance so it appears without leaving the driving
+screen.
+
+| Screen | Contents |
+| --- | --- |
+| Home | Route form with current location, destination, mode of transportation, Settings, `START` and Map |
+| Mode | Driving, Transit, Walking or Bicycling |
+| Route | Planning percentage, then `START` or retry/cancel; transit routes list the legs |
+| Navigating | Current turn, next two turns, destination, and Map / summary / Steps |
+| Steps | Full turn list ending at the destination |
+| Map | Map canvas with attribution, place or route details, and contextual actions |
+| Search | Light's search keyboard and results with distances |
+| Recents | Recent destinations with a Clear action |
+| Offline maps | Downloaded regions and region search with download progress |
+| Settings | Offline maps, Recents, Voice guidance, Map tone and About |
+
+## Architecture
+
+```
++---------------------------------------------------------------+
+| tool (Light SDK sandbox)                                      |
+|   MapsHomeScreen (Compose + Light UI)   MapsCarApp (handler)  |
++------------------------------+--------------------------------+
+                               |
++------------------------------+--------------------------------+
+| maps-backend (Android library)                                |
+|   OrganicMapsBackend: StateFlow<MapsSnapshot>                 |
+|   search, recents, regions, routing, guidance, car commands   |
+|   OrganicMapHost: shared MapView + MapController              |
++------------------------------+--------------------------------+
+                               |
++------------------------------+--------------------------------+
+| third_party/organicmaps                                       |
+|   :om:sdk  :om:location-core  :om:world                       |
++---------------------------------------------------------------+
+```
+
+- `tool` is the Compose UI and the Light Car handler. The Light SDK plugin
+  validates its sources, so it does not import Android `Context` or Organic
+  Maps types directly.
+- `maps-backend` wraps the Organic Maps SDK and exposes one `StateFlow` of
+  `MapsSnapshot` to the phone UI and the car endpoint. `OrganicMapHostHolder`
+  keeps one active `MapView` and `MapController` for the process; guidance
+  expands the warm view inline rather than recreating its surface.
+- `third_party/organicmaps` contains the Organic Maps SDK sources, engine
+  assets, world maps and native libraries as local Gradle modules.
+
+### Car map projection
+
+`CarMapProjector` in `maps-backend` renders an Organic Maps `DisplayType.Car`
+surface into an off-screen `ImageReader` at 1280x720 and publishes JPEG frames
+while Light Car's map page is open. It sends the visible map rectangle to the
+engine so the route and vehicle arrow stay clear of the guidance band and
+bottom bar. The `Presentation`/`VirtualDisplay` path is tried first, with a
+direct `Map` surface fallback when needed.
+
+### Organic Maps integration
+
+`third_party/organicmaps` is based on upstream tag `2026.12.23-1-android`.
+The engine assets, world maps and `liborganicmaps.so` binaries for `arm64-v8a`
+and `x86_64` match that release. See `third_party/organicmaps/README.md` for
+provenance and licence details.
+
+Local changes include:
+
+- A route probe reads every turn from the native router for the Steps page and
+  upcoming-turn display, then rebuilds the route for guidance. Transit routes
+  skip the probe and are shown as walking and riding legs.
+- Native `Distance` values are converted to metres before formatting.
+- The tool supplies the unit strings Organic Maps resolves through JNI.
+- `MapView(Context, DisplayType)` is exposed for the car renderer, and the
+  transit route info exposes its total distance and units. The SDK manifest
+  declares the TextToSpeech service query for voice guidance.
+
+### Light Car integration
+
+With Light Car installed, Maps appears on its projected launcher. The car page
+shows map frames behind a guidance band, runs address search from the car
+keyboard, selects a result and starts guidance, and forwards map gestures to
+Organic Maps.
+
+| Light Car command | Maps action |
+| --- | --- |
+| `project_start` / `project_stop` | Start or stop publishing map frames |
+| `search` + `text` | Offline place search; up to 8 results |
+| `select_result` + `item_index` | Select a result, plan a route and start guidance |
+| `toggle` / `play` / `pause` | Start or stop guidance, or plan the selected destination |
+| `next` / `previous` | Cycle recent destinations when not navigating |
+| `map_scroll` / `map_scale` | Pan or pinch-zoom the map |
+| `map_locate` | Recenter or cycle location mode |
+| `map_viewport` | Set the visible map rectangle from the car layout |
+
+Map frame fields (`map_image`, `map_revision`, `map_mime`, `speed_mps`,
+`speed_limit_mps`) and guidance text fields are described in the Light Car
+protocol documentation.
+
+## Build
+
+Requirements: JDK 17 or 21, Android SDK Platform 37 and Android build-tools 36.0.0.
+Set `ANDROID_HOME` or add a `local.properties` file pointing at the SDK.
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
+
+# Unit tests
+.\gradlew.bat :maps-backend:testDebugUnitTest :tool:testDebugUnitTest
+
+# Release APK
+.\gradlew.bat :tool:assembleRelease
+
+# Debug APK
+.\gradlew.bat :tool:assembleDebug
+```
+
+The APK is written under `tool/build/outputs/apk/`. It is large because it
+contains the Organic Maps engine for two ABIs, the world maps and the Light
+SDK libraries. The 32-bit x86 and ARM slices are excluded in
+`tool/build.gradle.kts`.
+
+Development and release builds are signed with the public Light SDK
+development key. Release APKs are built by the GitHub Actions workflow in
+`.github/workflows/release.yml`, so every release uses the same key. Replace
+the signing configuration before a production release.
+
+## Privacy
+
+- No accounts, analytics, ads or tracking.
+- Search, routing and rendering run on-device through Organic Maps.
+- Network access is used by Organic Maps for region downloads, map updates and
+  A-GPS when allowed.
+- Recents are stored in the tool's private preferences and can be cleared from
+  Recents.
+- Location access is requested through Light's permission prompt and is
+  optional.
+
+## Limitations
+
+- Voice guidance uses the Android TextToSpeech engine and voice installed on
+  the phone, and plays through the phone's audio route. Guidance is also
+  visual on the phone and car screen.
+- The car map is a JPEG frame stream over the Light Car protocol, not a native
+  surface handoff.
+- Detailed search and routing need the relevant offline region.
+- Transit routing depends on the transit data in Organic Maps for the
+  downloaded region and is shown as steps, not live guidance.
+- The car map page needs location permission to be granted to Maps.
+- The Light Car app protocol is unauthenticated and intended for local,
+  trusted tools.
+
+## Licence and attribution
+
+The Light SDK code in this repository is MIT-licensed; see `LICENSE`. The
+Light Organic Maps tool is released under GPL-3.0; see `tool/LICENSE`.
+Organic Maps is Copyright (c) Organic Maps contributors and licensed under the
+Apache License 2.0. Map data is (c) OpenStreetMap contributors under the Open
+Database License. Bundled map files and engine assets use the Organic Maps
+Binary Data License. See `NOTICE` and `THIRD_PARTY_NOTICES.md` for details.
+
+The map page shows OpenStreetMap and Organic Maps attribution, and the About
+page lists credits.
+
+## Verification
+
+See [`docs/VERIFICATION.md`](docs/VERIFICATION.md) for test commands, test
+coverage and manual checks.

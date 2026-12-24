@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What head units send when switching the phone to accessory mode. Matched by
+         model only: some units use another manufacturer string. Kept in step with
+         LightUsb.ANDROID_AUTO_MODELS. -->
+    <usb-accessory model="Android Auto" />
+    <usb-accessory model="Android Open Automotive Protocol" />
+</resources>

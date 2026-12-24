@@ -1,0 +1,27 @@
+# NOTICE
+
+Light Organic Maps is built on the Light SDK.
+
+## Light SDK
+
+Copyright (c) 2026 The Light Phone.
+Licensed under the MIT License (see `LICENSE`).
+Source: https://github.com/lightphone/light-sdk
+
+## Organic Maps
+
+Uses the Organic Maps Android SDK sources and engine assets
+(https://organicmaps.app, https://github.com/organicmaps/organicmaps).
+Organic Maps is Copyright (c) Organic Maps contributors and licensed under the
+Apache License 2.0. Map data is (c) OpenStreetMap contributors under the Open
+Database License. Bundled map files and engine data use the Organic Maps
+Binary Data License.
+
+See `THIRD_PARTY_NOTICES.md` and `third_party/organicmaps/` for details.
+
+## Trademarks
+
+Android Auto is a trademark of Google LLC. Light Phone and LightOS are
+trademarks of Light Phone Inc. Light Organic Maps is an independent project
+and is not affiliated with or endorsed by Google, Light Phone Inc., or the
+Organic Maps project.

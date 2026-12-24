@@ -1,0 +1,106 @@
+# Verification
+
+These commands were run from the repository root with JDK 21 and Android SDK
+Platform 37. Use `./gradlew` instead of `gradlew.bat` on Linux or macOS.
+
+## Build and unit tests
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
+.\gradlew.bat :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
+```
+
+Result: `BUILD SUCCESSFUL`, 36 tests, 0 failures or errors.
+
+| Suite | Tests | What it covers |
+| --- | --- | --- |
+| `MapsModelsTest` (`maps-backend`) | 16 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning |
+| `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames and search items |
+| `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
+
+The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
+(about 188 MB). It is large because it bundles the Organic Maps native engine
+for `arm64-v8a` and `x86_64`, the world maps, fonts and symbols, and the Light
+SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
+`tool/build.gradle.kts`.
+
+## Manifest and APK contents
+
+Check the generated Light Car endpoint in the built APK:
+
+```powershell
+aapt2 dump xmltree --file AndroidManifest.xml tool/build/outputs/apk/debug/tool-debug.apk
+```
+
+The manifest should contain an exported service with this shape:
+
+```text
+E: service
+  A: android:name="com.thelightphone.sdk.car.LightCarAppService"
+  A: android:exported=true
+  E: intent-filter
+    E: action
+      A: android:name="dev.jbrio.lightcar.action.APP"
+  E: meta-data
+    A: android:name="dev.jbrio.lightcar.protocol"
+    A: android:value=1
+  E: meta-data
+    A: android:name="dev.jbrio.lightcar.kind"
+    A: android:value="NAVIGATION"
+```
+
+That is the service, action and metadata contract Light Car's app discovery
+looks for.
+
+The APK should also contain:
+
+```text
+lib/arm64-v8a/liborganicmaps.so   ~15.9 MB
+lib/x86_64/liborganicmaps.so      ~16.7 MB
+assets/World.mwm                  ~54.5 MB
+assets/WorldCoasts.mwm             ~7.9 MB
+```
+
+## Manual checks
+
+The unit tests run on the JVM. Earlier builds were also checked on a Light
+Phone III (Android 14) and an emulator; repeat these checks before a release.
+
+Phone:
+
+1. Install `tool/build/outputs/apk/debug/tool-debug.apk` and open Maps.
+   Home should show the route form: clock, `From: Current location`, `To:`,
+   `Mode of Transportation`, and the Settings / `START` / Map bar.
+2. Open the mode page and choose Driving, Transit, Walking or Bicycling. Open
+   Settings and visit Offline maps, Recents, Voice guidance (On / Off), Map
+   tone (Dark / Clear) and About.
+3. Tap `To:`, type a place on Light's keyboard and submit. Results should show
+   distances; selecting one fills the `To:` field. With a region downloaded
+   and no network connection, search and routing should still work.
+4. Tap `START` from a fresh launch. The route should plan with a centred
+   percentage, then open guidance with the current manoeuvre and the next two
+   turns. Turn instructions should be spoken while Voice guidance is On, and
+   stop when it is turned Off or navigation ends. No "Add string id" toast
+   should appear. `X` ends guidance.
+5. Open LIST for the full steps page, ending with arrival. Choose Transit and
+   plan a route where Organic Maps has transit data; the route page should list
+   the walking and ride legs and offer Map / cancel without a `START` action.
+   Open MAP during guidance to check the inline Organic Maps canvas and
+   attribution, then Back to return to guidance. Open the Map page from the
+   route form to check its info band and bottom actions, and open and close it
+   several times to make sure the shared `MapView` is reattached cleanly.
+6. Turn location permission off and on from Light's settings to confirm the
+   permission flow still works.
+
+Light Car:
+
+7. Install Light Car, open the projected launcher and open Maps. Light Car
+   sends `project_start`; the map page should show frames from Maps with the
+   guidance band and `BACK`, `SEARCH`, `START/STOP`, `NEXT`.
+8. Tap `SEARCH`, type an address on the car keyboard (number row, QWERTY,
+   hyphen and delete, with `CANCEL / SPACE / SEARCH`) and submit. Select a
+   result; Maps should plan a route from the current location and start
+   guidance. Drag, pinch and double-tap the map to pan, zoom and recenter.
+9. Leave the map page and confirm frames stop (`project_stop`). If anything
+   fails, check `adb logcat -b crash -d` and the `LightMaps`,
+   `LightMapsCarMap` and `LightCarApps` tags.

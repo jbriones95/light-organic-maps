@@ -1,0 +1,15 @@
+[tool]
+id = "dev.jbrio.lightmaps"
+label = "Maps"
+versionCode = 1
+versionName = "0.1.0"
+permissions = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION",
+]
+capabilities = ["light-car"]
+lightCarKind = "NAVIGATION"
+serverPackage = "com.lightos"
+orientation = "portrait"

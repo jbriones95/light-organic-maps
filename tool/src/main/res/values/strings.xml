@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      String keys requested through JNI by the Organic Maps SDK's duration and
+      speed formatters (Utils.getStringValueByKey). The upstream SDK module
+      only ships a small subset of strings; without these, debug builds show
+      "Add string id for 'minute'!" toasts and the UI falls back to raw keys.
+    -->
+    <string name="minute">min</string>
+    <string name="hour">h</string>
+    <string name="day">d</string>
+    <string name="second">s</string>
+    <string name="kilometers_per_hour">km/h</string>
+    <string name="miles_per_hour">mph</string>
+</resources>
