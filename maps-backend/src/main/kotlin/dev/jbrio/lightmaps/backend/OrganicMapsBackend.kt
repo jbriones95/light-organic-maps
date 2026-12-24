@@ -1,10 +1,12 @@
 package dev.jbrio.lightmaps.backend
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.location.Location
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import app.organicmaps.sdk.Framework
@@ -64,6 +66,7 @@ object OrganicMapsBackend {
     private const val PROBE_WINDOW_METERS = 100.0
     private const val PROBE_WINDOW_TURN_DEG = 10.0
     private const val SEARCH_VIEWPORT_ZOOM = 12
+    private const val POLL_REFRESH_MS = 400L
 
     private val _state = MutableStateFlow(MapsSnapshot())
     val state: StateFlow<MapsSnapshot> = _state.asStateFlow()
@@ -82,6 +85,8 @@ object OrganicMapsBackend {
     private var pendingLocate = false
     private var locationPermissionGranted = false
     private var voiceGuidanceEnabled = true
+    private var backgroundServiceActive = false
+    private var lastNavigationRefreshAt = 0L
     private var attachedRoutingHost = false
     private var currentRouteProfile = RouteProfile.Car
     private var navPollToken = 0
@@ -175,6 +180,7 @@ object OrganicMapsBackend {
                 )
             }
             refreshNavigationInfo()
+            updateBackgroundService()
         }
 
         override fun onNavigationCancelled() {
@@ -405,6 +411,7 @@ object OrganicMapsBackend {
         // Light Car may have opened the projected map page while Organic Maps
         // was still loading its map data.
         if (carProjectionWanted) ensureCarProjector()
+        updateBackgroundService()
     }
 
     // ------------------------------------------------------- car map projection
@@ -413,6 +420,7 @@ object OrganicMapsBackend {
     fun startCarProjection() {
         carProjectionWanted = true
         ensureCarProjector()
+        updateBackgroundService()
     }
 
     /** Light Car left the Maps page. Keep the engine alive only while navigating. */
@@ -420,6 +428,7 @@ object OrganicMapsBackend {
         carProjectionWanted = false
         carProjector?.setActive(false)
         if (!_state.value.isNavigating) stopCarProjectorNow()
+        updateBackgroundService()
     }
 
     /**
@@ -523,6 +532,7 @@ object OrganicMapsBackend {
         projector.setActive(true)
         projector.setVisibleArea(carViewportLeft, carViewportTop, carViewportRight, carViewportBottom)
         projector.start()
+        resumeLocationIfPossible()
     }
 
     private fun stopCarProjectorNow() {
@@ -596,7 +606,6 @@ object OrganicMapsBackend {
         }.onFailure { Log.w(TAG, "Could not apply map style: ${it.message}") }
     }
 
-    /** Turns spoken turn instructions on or off and remembers the choice. */
     fun setVoiceGuidanceEnabled(enabled: Boolean) {
         if (voiceGuidanceEnabled == enabled) return
         voiceGuidanceEnabled = enabled
@@ -625,6 +634,31 @@ object OrganicMapsBackend {
         runCatching { TtsPlayer.INSTANCE.stop() }
     }
 
+    internal fun onBackgroundServiceStopped() {
+        backgroundServiceActive = false
+    }
+
+    private fun needsBackgroundService(): Boolean =
+        locationPermissionGranted && (_state.value.isNavigating || carProjectionWanted)
+
+    /** Keeps location and car projection alive when the app is in the background. */
+    private fun updateBackgroundService() {
+        val ctx = context ?: return
+        val needed = needsBackgroundService()
+        if (needed && !backgroundServiceActive) {
+            runCatching {
+                ctx.startForegroundService(Intent(ctx, MapsForegroundService::class.java))
+                backgroundServiceActive = true
+            }.onFailure { error ->
+                backgroundServiceActive = false
+                Log.w(TAG, "Could not start background service: ${error.message}")
+            }
+        } else if (!needed && backgroundServiceActive) {
+            runCatching { ctx.stopService(Intent(ctx, MapsForegroundService::class.java)) }
+            backgroundServiceActive = false
+        }
+    }
+
     private fun styleFor(tone: MapTone): MapStyle = when (tone) {
         MapTone.Dark -> MapStyle.Dark
         MapTone.Clear -> MapStyle.Clear
@@ -648,6 +682,9 @@ object OrganicMapsBackend {
 
     /** Refreshes guidance; safe to call from the car service poll (main thread). */
     fun refreshForPoll() {
+        if (!_state.value.isNavigating) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastNavigationRefreshAt < POLL_REFRESH_MS) return
         refreshNavigationInfo()
     }
 
@@ -662,21 +699,24 @@ object OrganicMapsBackend {
             runCatching { organicMaps?.locationHelper?.stop() }
             _state.update { it.copy(locationActive = false) }
         }
+        updateBackgroundService()
     }
 
     /** The Maps UI went to the background: stop GPS unless guidance or the car needs it. */
     fun onUiHidden() {
         uiVisible = false
-        if (_state.value.isNavigating) return
-        if (carProjector != null) return
-        runCatching { organicMaps?.locationHelper?.stop() }
-        _state.update { it.copy(locationActive = false, speedMps = 0f) }
+        if (!_state.value.isNavigating && carProjector == null) {
+            runCatching { organicMaps?.locationHelper?.stop() }
+            _state.update { it.copy(locationActive = false, speedMps = 0f) }
+        }
+        updateBackgroundService()
     }
 
     /** The Maps UI came back to the foreground. */
     fun onUiShown() {
         uiVisible = true
         if (locationPermissionGranted) resumeLocationIfPossible()
+        updateBackgroundService()
     }
 
     private fun resumeLocationIfPossible() {
@@ -1226,6 +1266,11 @@ object OrganicMapsBackend {
         if (carProjector != null) {
             if (carProjectionWanted) carProjector?.setActive(true) else stopCarProjectorNow()
         }
+        updateBackgroundService()
+        if (!uiVisible && carProjector == null && !carProjectionWanted) {
+            runCatching { organicMaps?.locationHelper?.stop() }
+            _state.update { it.copy(locationActive = false, speedMps = 0f) }
+        }
     }
 
     private fun publishBuiltRoute(token: Int) {
@@ -1613,6 +1658,7 @@ object OrganicMapsBackend {
         val snapshot = _state.value
         val route = snapshot.route
         if (route !is RouteState.Navigating) return
+        lastNavigationRefreshAt = SystemClock.uptimeMillis()
         val controller = RoutingController.get()
         val stillNavigating = runCatching { controller.isNavigating }.getOrDefault(false)
         if (!stillNavigating) {

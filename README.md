@@ -30,6 +30,8 @@ signed with a different key is installed, uninstall it first.
   walking and ride legs instead of turn-by-turn guidance.
 - Spoken turn instructions through the phone's Android TextToSpeech engine
   while navigating, with a Voice guidance setting.
+- Background navigation and Light Car projection through a location foreground
+  service, keeping location updates and guidance running with the screen off.
 - Directions-style screens for the route form, search, recents, offline maps,
   route details, navigation, turn steps and the map.
 - A Light Car endpoint that shows map frames and guidance on the car screen,
@@ -171,7 +173,8 @@ the signing configuration before a production release.
 - Recents are stored in the tool's private preferences and can be cleared from
   Recents.
 - Location access is requested through Light's permission prompt and is
-  optional.
+  optional. A persistent notification is shown while navigation or the Light
+  Car map projection is active.
 
 ## Limitations
 

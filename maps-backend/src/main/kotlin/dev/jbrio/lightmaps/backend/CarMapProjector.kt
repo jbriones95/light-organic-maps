@@ -253,9 +253,16 @@ internal class CarMapProjector(
 
     fun setActive(value: Boolean) {
         val wasActive = active.getAndSet(value)
-        if (value && !wasActive) {
-            mainHandler.post {
-                if (!closed.get()) applyVisibleRect()
+        if (value == wasActive) return
+        mainHandler.post {
+            if (closed.get()) return@post
+            if (value) {
+                lifecycleOwner?.moveToResumed()
+                if (!usedPresentation) map?.onResume()
+                applyVisibleRect()
+            } else {
+                lifecycleOwner?.moveToStarted()
+                if (!usedPresentation) map?.onPause()
             }
         }
     }
@@ -399,6 +406,10 @@ internal class CarMapProjector(
 
         fun addObserver(observer: LifecycleObserver) {
             registry.addObserver(observer)
+        }
+
+        fun moveToStarted() {
+            registry.currentState = Lifecycle.State.STARTED
         }
 
         fun moveToResumed() {

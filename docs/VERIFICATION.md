@@ -82,6 +82,9 @@ Phone:
    turns. Turn instructions should be spoken while Voice guidance is On, and
    stop when it is turned Off or navigation ends. No "Add string id" toast
    should appear. `X` ends guidance.
+   Lock the phone or switch to another app during guidance: location, route
+   progress and voice prompts should continue under the navigation
+   notification, and reopening Maps should show current guidance.
 5. Open LIST for the full steps page, ending with arrival. Choose Transit and
    plan a route where Organic Maps has transit data; the route page should list
    the walking and ride legs and offer Map / cancel without a `START` action.
