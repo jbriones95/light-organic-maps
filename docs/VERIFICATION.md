@@ -79,10 +79,12 @@ Phone:
    and no network connection, search and routing should still work.
 4. Tap `START` from a fresh launch. The route should plan with a centred
    percentage, then open guidance with the current manoeuvre and the next two
-   turns. Turn instructions should be spoken while Voice guidance is On, and
-   stop when it is turned Off or navigation ends. No "Add string id" toast
-   should appear. `X` ends guidance.
-   Lock the phone or switch to another app during guidance: location, route
+   turns. Turn instructions with street names should be spoken while Voice
+   guidance is On, and stop when it is turned Off or navigation ends. On Light
+   Phone III, confirm the Light Speech engine has its English voice model
+   under `/storage/emulated/0/Android/data/com.lightos.speech/files`. No "Add
+   string id" toast should appear. `X` ends guidance.
+   Switch to another app or lock the phone during guidance: location, route
    progress and voice prompts should continue under the navigation
    notification, and reopening Maps should show current guidance.
 5. Open LIST for the full steps page, ending with arrival. Choose Transit and

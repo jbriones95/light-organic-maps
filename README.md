@@ -28,8 +28,8 @@ signed with a different key is installed, uninstall it first.
   through Organic Maps.
 - Driving, transit, walking and cycling routes. Transit routes list their
   walking and ride legs instead of turn-by-turn guidance.
-- Spoken turn instructions through the phone's Android TextToSpeech engine
-  while navigating, with a Voice guidance setting.
+- Spoken turn instructions with street names through the phone's Android
+  TextToSpeech engine while navigating, with a Voice guidance setting.
 - Background navigation and Light Car projection through a location foreground
   service, keeping location updates and guidance running with the screen off.
 - Directions-style screens for the route form, search, recents, offline maps,
@@ -179,7 +179,8 @@ the signing configuration before a production release.
 ## Limitations
 
 - Voice guidance uses the Android TextToSpeech engine and voice installed on
-  the phone, and plays through the phone's audio route. Guidance is also
+  the phone, and plays through the phone's audio route. On Light Phone III this
+  is the Light Speech engine with its English voice model. Guidance is also
   visual on the phone and car screen.
 - The car map is a JPEG frame stream over the Light Car protocol, not a native
   surface handoff.

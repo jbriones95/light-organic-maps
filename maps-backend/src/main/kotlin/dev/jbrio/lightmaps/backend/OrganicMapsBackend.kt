@@ -381,6 +381,7 @@ object OrganicMapsBackend {
         Log.i(TAG, "Organic Maps maps ready")
         SearchEngine.INSTANCE.addListener(searchListener)
         SearchEngine.INSTANCE.addMapListener(mapSearchListener)
+        Config.TTS.setAnnounceStreets(true)
         applyVoiceGuidanceSetting()
         if (storageSlot < 0) storageSlot = MapManager.nativeSubscribe(storageCallback)
         if (!attachedRoutingHost) {
@@ -624,8 +625,11 @@ object OrganicMapsBackend {
         if (!voiceGuidanceEnabled) return
         val announcements = runCatching {
             Framework.nativeGenerateNotifications(Config.TTS.getAnnounceStreets())
+        }.onFailure {
+            Log.w(TAG, "Could not generate voice guidance: ${it.message}")
         }.getOrNull() ?: return
         if (announcements.isEmpty()) return
+        Log.d(TAG, "Voice guidance (${TtsPlayer.getState()}): ${announcements.joinToString(" | ")}")
         runCatching { TtsPlayer.INSTANCE.playTurnNotifications(announcements) }
             .onFailure { Log.w(TAG, "Voice guidance failed: ${it.message}") }
     }
