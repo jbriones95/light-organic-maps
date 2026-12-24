@@ -19,6 +19,13 @@ Result: `BUILD SUCCESSFUL`, 39 tests, 0 failures or errors.
 | `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames and search items |
 | `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
 
+```powershell
+.\gradlew.bat :maps-backend:lintDebug :tool:lintDebug :sdk:client:lintDebug
+.\gradlew.bat :tool:assembleRelease
+```
+
+Both succeed; the release build is also produced by the GitHub Actions workflow.
+
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
 for `arm64-v8a` and `x86_64`, the world maps, fonts and symbols, and the Light

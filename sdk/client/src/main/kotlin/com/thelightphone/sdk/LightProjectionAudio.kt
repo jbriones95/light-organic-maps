@@ -1,5 +1,6 @@
 package com.thelightphone.sdk
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -176,6 +177,9 @@ class LightProjectionAudioService : Service() {
             .build()
     }
 
+    // RECORD_AUDIO is checked by the projection-audio launcher; the builder
+    // below is also wrapped in runCatching for a revoked permission.
+    @SuppressLint("MissingPermission")
     private fun startCapture(resultCode: Int, data: Intent) {
         stopCapture()
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return
