@@ -10,11 +10,12 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 .\gradlew.bat :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 36 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 39 tests, 0 failures or errors.
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
 | `MapsModelsTest` (`maps-backend`) | 16 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning |
+| `CarMapPacingTest` (`maps-backend`) | 3 | Active navigation frame pacing, idle keep-alive pacing, and pulse deadlines for projected map frames |
 | `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames and search items |
 | `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
 
@@ -106,6 +107,9 @@ Light Car:
    hyphen and delete, with `CANCEL / SPACE / SEARCH`) and submit. Select a
    result; Maps should plan a route from the current location and start
    guidance. Drag, pinch and double-tap the map to pan, zoom and recenter.
-9. Leave the map page and confirm frames stop (`project_stop`). If anything
-   fails, check `adb logcat -b crash -d` and the `LightMaps`,
-   `LightMapsCarMap` and `LightCarApps` tags.
+9. Leave the map page, or disconnect Light Car, and confirm frames stop
+   (`project_stop` or service unbind); when not navigating, the navigation
+   foreground service and its notification should also stop. On the projected
+   map page, guidance should update smoothly while driving and settle down when
+   the car is parked. If anything fails, check `adb logcat -b crash -d` and the
+   `LightMaps`, `LightMapsCarMap` and `LightCarApps` tags.

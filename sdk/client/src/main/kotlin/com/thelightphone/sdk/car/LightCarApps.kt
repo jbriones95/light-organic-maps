@@ -103,6 +103,7 @@ class LightCarAppClient internal constructor(
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             remote = service?.let(::Messenger)
+            clearCachedMap()
             Log.i(TAG, "Light Car app connected: ${info.packageName}")
             if (remote == null) {
                 _state.value = _state.value.copy(ready = false, status = "Not available", error = "Empty service binder")
@@ -113,11 +114,13 @@ class LightCarAppClient internal constructor(
 
         override fun onServiceDisconnected(name: ComponentName?) {
             remote = null
+            clearCachedMap()
             _state.value = _state.value.copy(ready = false, status = "Reconnecting…")
         }
 
         override fun onBindingDied(name: ComponentName?) {
             remote = null
+            clearCachedMap()
             _state.value = _state.value.copy(ready = false, status = "Reconnecting…")
         }
     }
@@ -150,6 +153,7 @@ class LightCarAppClient internal constructor(
             bound = false
             remote = null
             runCatching { appContext.unbindService(connection) }
+            clearCachedMap()
             _state.value = _state.value.copy(ready = false, status = "Not connected")
         }
         if (Looper.myLooper() == Looper.getMainLooper()) unbind.run() else mainHandler.post(unbind)
@@ -159,6 +163,9 @@ class LightCarAppClient internal constructor(
     fun requestState() {
         val messenger = remote ?: return
         val request = Message.obtain(null, LightCarProtocol.MSG_STATE_REQUEST).apply {
+            data = Bundle().apply {
+                putInt(LightCarProtocol.KEY_MAP_KNOWN_REVISION, knownMapRevision())
+            }
             replyTo = replyMessenger
         }
         try {
@@ -228,8 +235,21 @@ class LightCarAppClient internal constructor(
         sendCommandBundle(data)
     }
 
+    private fun knownMapRevision(): Int {
+        val current = _state.value
+        return if (current.mapRevision > 0 && current.mapImage?.isNotEmpty() == true) current.mapRevision else 0
+    }
+
+    private fun clearCachedMap() {
+        val current = _state.value
+        if (current.mapImage != null || current.mapRevision != 0 || current.mapMime.isNotEmpty()) {
+            _state.value = current.copy(mapImage = null, mapRevision = 0, mapMime = "")
+        }
+    }
+
     private fun sendCommandBundle(data: Bundle) {
         val messenger = remote ?: return
+        data.putInt(LightCarProtocol.KEY_MAP_KNOWN_REVISION, knownMapRevision())
         val message = Message.obtain(null, LightCarProtocol.MSG_COMMAND).apply {
             this.data = data
             replyTo = replyMessenger
@@ -244,6 +264,13 @@ class LightCarAppClient internal constructor(
 
     private fun applyState(data: Bundle?) {
         val ready = data?.getBoolean(LightCarProtocol.KEY_READY, false) ?: false
+        val previous = _state.value
+        val revision = data?.getInt(LightCarProtocol.KEY_MAP_REVISION, 0) ?: 0
+        val incomingImage = data?.getByteArray(LightCarProtocol.KEY_MAP_IMAGE)
+        // An app may omit unchanged map bytes when it sees our known revision.
+        val mapImage = incomingImage ?: previous.mapImage?.takeIf {
+            revision == previous.mapRevision && it.isNotEmpty()
+        }
         _state.value = LightCarAppState(
             ready = ready,
             status = data?.getString(LightCarProtocol.KEY_STATUS).orEmpty(),
@@ -261,8 +288,8 @@ class LightCarAppClient internal constructor(
             itemSubtitles = data?.getStringArrayList(LightCarProtocol.KEY_ITEM_SUBTITLES).orEmpty(),
             activeItem = data?.getInt(LightCarProtocol.KEY_ACTIVE_ITEM, -1) ?: -1,
             shuffle = data?.getBoolean(LightCarProtocol.KEY_SHUFFLE, false) ?: false,
-            mapImage = data?.getByteArray(LightCarProtocol.KEY_MAP_IMAGE),
-            mapRevision = data?.getInt(LightCarProtocol.KEY_MAP_REVISION, 0) ?: 0,
+            mapImage = mapImage,
+            mapRevision = revision,
             mapMime = data?.getString(LightCarProtocol.KEY_MAP_MIME).orEmpty(),
             speedMps = data?.getFloat(LightCarProtocol.KEY_SPEED_MPS, 0f) ?: 0f,
             speedLimitMps = data?.getFloat(LightCarProtocol.KEY_SPEED_LIMIT_MPS, -1f) ?: -1f,

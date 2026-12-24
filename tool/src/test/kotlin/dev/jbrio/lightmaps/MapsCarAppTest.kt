@@ -88,12 +88,14 @@ class MapsCarAppTest {
                 hits = listOf(SearchHit(place, 0), SearchHit(other, 1)),
                 complete = true,
             ),
+            speedMps = 12.5f,
+            speedLimitMps = 13.4f,
+        ).toCarState(
+            imperial = false,
             carMapImage = jpeg,
             carMapRevision = 7,
             carMapMime = "image/jpeg",
-            speedMps = 12.5f,
-            speedLimitMps = 13.4f,
-        ).toCarState(imperial = false)
+        )
         assertEquals("Search results", car.status)
         assertEquals("“Market”", car.title)
         assertEquals("2 places", car.subtitle)

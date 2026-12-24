@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager as AndroidDisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -72,8 +73,15 @@ internal class CarMapProjector(
 
     private var lastCaptureAt = 0L
 
+    @Volatile
+    private var navigating = false
+
+    @Volatile
+    private var fastUntilMs = 0L
+
     // Worker-thread buffers reused between frames.
     private val pixelBytes = ByteArray(WIDTH * HEIGHT * 4)
+    private val pixelBuffer = ByteBuffer.wrap(pixelBytes)
     private val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     private val jpegBuffer = ByteArrayOutputStream(96 * 1024)
 
@@ -100,6 +108,11 @@ internal class CarMapProjector(
             reader = imageReader
             worker = thread
             lastCaptureAt = 0L
+            fastUntilMs = CarMapPacing.extendFastUntil(
+                SystemClock.uptimeMillis(),
+                0L,
+                CarMapPacing.STARTUP_PULSE_MS,
+            )
             if (!startPresentation(maps)) {
                 Log.w(TAG, "Car Presentation unavailable; using direct Map surface")
                 startRawMap(maps)
@@ -117,17 +130,24 @@ internal class CarMapProjector(
         val androidDisplayManager =
             context.getSystemService(Context.DISPLAY_SERVICE) as? AndroidDisplayManager ?: return false
         val display = try {
-            androidDisplayManager.createVirtualDisplay(
-                VIRTUAL_DISPLAY_NAME,
-                WIDTH,
-                HEIGHT,
-                DPI,
-                imageSurface,
-                AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            )
+            val config = VirtualDisplayConfig.Builder(VIRTUAL_DISPLAY_NAME, WIDTH, HEIGHT, DPI)
+                .setFlags(AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+                .setSurface(imageSurface)
+                .setRequestedRefreshRate(CAR_DISPLAY_FPS)
+                .build()
+            androidDisplayManager.createVirtualDisplay(config)
         } catch (error: Throwable) {
-            Log.w(TAG, "VirtualDisplay creation failed: ${error.message}")
-            null
+            Log.w(TAG, "VirtualDisplay config failed: ${error.message}; using default refresh rate")
+            runCatching {
+                androidDisplayManager.createVirtualDisplay(
+                    VIRTUAL_DISPLAY_NAME,
+                    WIDTH,
+                    HEIGHT,
+                    DPI,
+                    imageSurface,
+                    AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                )
+            }.getOrNull()
         } ?: return false
 
         val carPresentation = try {
@@ -257,6 +277,7 @@ internal class CarMapProjector(
         mainHandler.post {
             if (closed.get()) return@post
             if (value) {
+                pulse()
                 lifecycleOwner?.moveToResumed()
                 if (!usedPresentation) map?.onResume()
                 applyVisibleRect()
@@ -265,6 +286,17 @@ internal class CarMapProjector(
                 if (!usedPresentation) map?.onPause()
             }
         }
+    }
+
+    /** Turns on continuous guidance-rate frames while turn-by-turn navigation runs. */
+    fun setNavigating(value: Boolean) {
+        navigating = value
+        if (value) pulse()
+    }
+
+    /** Keeps guidance-rate frames briefly after a map gesture or programmatic move. */
+    fun pulse() {
+        fastUntilMs = CarMapPacing.extendFastUntil(SystemClock.uptimeMillis(), fastUntilMs)
     }
 
     /**
@@ -344,12 +376,10 @@ internal class CarMapProjector(
         try {
             if (!active.get()) return
             val now = SystemClock.uptimeMillis()
-            if (now - lastCaptureAt < CAPTURE_INTERVAL_MS) return
+            if (now - lastCaptureAt < CarMapPacing.intervalMs(now, navigating, fastUntilMs)) return
             lastCaptureAt = now
             val jpeg = imageToJpeg(image) ?: return
-            mainHandler.post {
-                if (!closed.get() && active.get()) onFrame(jpeg)
-            }
+            if (!closed.get() && active.get()) onFrame(jpeg)
         } catch (error: Throwable) {
             Log.w(TAG, "Could not encode car map frame: ${error.message}")
         } finally {
@@ -371,8 +401,8 @@ internal class CarMapProjector(
         // R, G, B, A byte order in memory, so the channels are copied as-is.
         // The only transformation is stripping any row padding.
         if (pixelStride == 4 && rowStride == WIDTH * 4 && limit >= pixelBytes.size) {
-            buffer.clear()
-            buffer.get(pixelBytes, 0, pixelBytes.size)
+            buffer.rewind()
+            bitmap.copyPixelsFromBuffer(buffer)
         } else {
             var dst = 0
             for (y in 0 until height) {
@@ -393,8 +423,9 @@ internal class CarMapProjector(
                     dst += 4
                 }
             }
+            pixelBuffer.clear()
+            bitmap.copyPixelsFromBuffer(pixelBuffer)
         }
-        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixelBytes))
         jpegBuffer.reset()
         if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer)) return null
         return jpegBuffer.toByteArray()
@@ -426,8 +457,10 @@ internal class CarMapProjector(
         const val HEIGHT = 720
         const val MIME = "image/jpeg"
         private const val DPI = 160
+        // The map is captured at up to 6.25 fps; 15 fps keeps gestures and
+        // guidance smooth without letting the off-screen display render at 60.
+        private const val CAR_DISPLAY_FPS = 15f
         private const val JPEG_QUALITY = 62
-        private const val CAPTURE_INTERVAL_MS = 160L
         private const val READY_FALLBACK_DELAY_MS = 450L
         private const val WORKER_JOIN_MS = 600L
         private const val VIRTUAL_DISPLAY_NAME = "LightMapsCarMap"

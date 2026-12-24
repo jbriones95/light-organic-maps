@@ -26,7 +26,12 @@ private const val MAX_CAR_ITEMS = 8
  * - `itemIds` / `itemTitles` / `itemSubtitles`: address search results shown on
  *   the car screen while a search is active.
  */
-fun MapsSnapshot.toCarState(imperial: Boolean = usesImperialUnits()): LightCarAppState {
+fun MapsSnapshot.toCarState(
+    imperial: Boolean = usesImperialUnits(),
+    carMapImage: ByteArray? = null,
+    carMapRevision: Int = 0,
+    carMapMime: String = "",
+): LightCarAppState {
     val error = backendError
     if (error != null) {
         return LightCarAppState(
@@ -181,18 +186,25 @@ object MapsCarApp : LightCarAppHandler {
     }
 
     override fun state(): LightCarAppState {
-        OrganicMapsBackend.refreshForPoll()
-        return OrganicMapsBackend.state.value.toCarState()
+        val snapshot = OrganicMapsBackend.state.value
+        val frame = OrganicMapsBackend.carMapFrame()
+        return snapshot.toCarState(
+            carMapImage = frame?.image,
+            carMapRevision = frame?.revision ?: 0,
+            carMapMime = frame?.mime.orEmpty(),
+        )
     }
 
     override fun onCommand(command: String, itemIndex: Int) {
         OrganicMapsBackend.handleCarCommand(command, itemIndex)
-        OrganicMapsBackend.refreshForPoll()
     }
 
     override fun onSearch(query: String) {
         OrganicMapsBackend.handleCarSearch(query)
-        OrganicMapsBackend.refreshForPoll()
+    }
+
+    override fun onClientDisconnected() {
+        OrganicMapsBackend.onCarClientDisconnected()
     }
 
     override fun onMapScroll(dx: Float, dy: Float) {

@@ -96,6 +96,15 @@ engine so the route and vehicle arrow stay clear of the guidance band and
 bottom bar. The `Presentation`/`VirtualDisplay` path is tried first, with a
 direct `Map` surface fallback when needed.
 
+To keep projection inexpensive in the background, the virtual display is
+requested at 15 fps, frames are encoded on a worker thread without an extra
+pixel-buffer copy, and navigation or recent map movement uses 160 ms frames
+while an idle projected map drops to a 1 s keep-alive frame. The latest frame is
+kept outside the main UI state, and Light Car's state replies are marshalled on
+a reply thread. When the client sends its known `map_revision`, unchanged bytes
+are omitted from the reply. Unbinding Light Car stops the projector and
+foreground service when navigation is not active.
+
 ### Organic Maps integration
 
 `third_party/organicmaps` is based on upstream tag `2026.12.23-1-android`.

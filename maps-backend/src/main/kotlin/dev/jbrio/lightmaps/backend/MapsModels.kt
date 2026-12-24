@@ -187,10 +187,6 @@ data class MapsSnapshot(
     val initialViewApplied: Boolean = false,
     /** Preferred travel mode chosen on the route form / mode screen. */
     val travelProfile: RouteProfile = RouteProfile.Car,
-    /** Latest rendered map frame for Light Car's projected screen (JPEG). */
-    val carMapImage: ByteArray? = null,
-    val carMapRevision: Int = 0,
-    val carMapMime: String = "",
     /** Current GPS speed and road speed limit (m/s, limit < 0 when unknown). */
     val speedMps: Float = 0f,
     val speedLimitMps: Float = -1f,
@@ -204,6 +200,13 @@ data class MapsSnapshot(
             RouteState.None -> null
         }
 }
+
+/** Latest rendered map frame for Light Car's projected screen (JPEG). */
+data class CarMapFrame(
+    val revision: Int,
+    val image: ByteArray,
+    val mime: String,
+)
 
 sealed interface CarAction {
     data object None : CarAction

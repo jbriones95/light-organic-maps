@@ -52,6 +52,7 @@ object LightCarProtocol {
     const val KEY_ITEM_INDEX = "item_index"
     const val KEY_MAP_IMAGE = "map_image"
     const val KEY_MAP_REVISION = "map_revision"
+    const val KEY_MAP_KNOWN_REVISION = "map_known_revision"
     const val KEY_MAP_MIME = "map_mime"
     const val KEY_TEXT = "text"
     const val KEY_SPEED_MPS = "speed_mps"

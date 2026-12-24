@@ -6,7 +6,6 @@ import android.content.SharedPreferences
 import android.location.Location
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import app.organicmaps.sdk.Framework
@@ -39,6 +38,7 @@ import app.organicmaps.sdk.sound.TtsPlayer
 import app.organicmaps.sdk.util.Config
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -66,7 +66,7 @@ object OrganicMapsBackend {
     private const val PROBE_WINDOW_METERS = 100.0
     private const val PROBE_WINDOW_TURN_DEG = 10.0
     private const val SEARCH_VIEWPORT_ZOOM = 12
-    private const val POLL_REFRESH_MS = 400L
+    private const val CAR_PULSE_DEGREES = 0.00003
 
     private val _state = MutableStateFlow(MapsSnapshot())
     val state: StateFlow<MapsSnapshot> = _state.asStateFlow()
@@ -86,12 +86,17 @@ object OrganicMapsBackend {
     private var locationPermissionGranted = false
     private var voiceGuidanceEnabled = true
     private var backgroundServiceActive = false
-    private var lastNavigationRefreshAt = 0L
     private var attachedRoutingHost = false
     private var currentRouteProfile = RouteProfile.Car
     private var navPollToken = 0
     private var carProjector: CarMapProjector? = null
     private var carProjectionWanted = false
+    private var carMapFrameRevision = 0
+    private val carFrameLock = Any()
+    @Volatile
+    private var latestCarMapFrame: CarMapFrame? = null
+    private var lastCarPulseLat = Double.NaN
+    private var lastCarPulseLon = Double.NaN
     private var deviceMapVisible = false
     private var uiVisible = false
     private var carViewportLeft = 0f
@@ -180,6 +185,7 @@ object OrganicMapsBackend {
                 )
             }
             refreshNavigationInfo()
+            carProjector?.setNavigating(true)
             updateBackgroundService()
         }
 
@@ -432,8 +438,48 @@ object OrganicMapsBackend {
     fun stopCarProjection() {
         carProjectionWanted = false
         carProjector?.setActive(false)
+        clearCarMapFrame()
         if (!_state.value.isNavigating) stopCarProjectorNow()
         updateBackgroundService()
+    }
+
+    /** Light Car unbound from the app service: stop projecting and release its resources. */
+    fun onCarClientDisconnected() {
+        carProjectionWanted = false
+        stopCarProjectorNow()
+        updateBackgroundService()
+    }
+
+    /** Latest projected map frame for the Light Car state reply. */
+    fun carMapFrame(): CarMapFrame? = latestCarMapFrame
+
+    private fun publishCarMapFrame(jpeg: ByteArray) {
+        synchronized(carFrameLock) {
+            carMapFrameRevision += 1
+            latestCarMapFrame = CarMapFrame(carMapFrameRevision, jpeg, CarMapProjector.MIME)
+        }
+    }
+
+    private fun clearCarMapFrame() {
+        synchronized(carFrameLock) {
+            latestCarMapFrame = null
+        }
+    }
+
+    private fun pulseCarProjector() {
+        carProjector?.pulse()
+    }
+
+    private fun pulseCarProjectorForLocation(point: LatLon, moving: Boolean) {
+        val projector = carProjector ?: return
+        if (lastCarPulseLat.isNaN() || lastCarPulseLon.isNaN() || moving ||
+            abs(point.lat - lastCarPulseLat) > CAR_PULSE_DEGREES ||
+            abs(point.lon - lastCarPulseLon) > CAR_PULSE_DEGREES
+        ) {
+            lastCarPulseLat = point.lat
+            lastCarPulseLon = point.lon
+            projector.pulse()
+        }
     }
 
     /**
@@ -449,6 +495,7 @@ object OrganicMapsBackend {
         carViewportRight = right
         carViewportBottom = bottom
         carProjector?.setVisibleArea(left, top, right, bottom)
+        pulseCarProjector()
     }
 
     /** Pan the projected car map; deltas are fractions of the projected frame. */
@@ -460,6 +507,7 @@ object OrganicMapsBackend {
                 (dy * CarMapProjector.HEIGHT).toDouble(),
             )
         }.onFailure { Log.w(TAG, "Car map scroll failed: ${it.message}") }
+        pulseCarProjector()
     }
 
     /** Pinch-zoom the projected car map around a normalized focus point. */
@@ -470,6 +518,7 @@ object OrganicMapsBackend {
         val y = focusY.coerceIn(0f, 1f) * CarMapProjector.HEIGHT
         runCatching { Map.onScale(factor.toDouble(), x.toDouble(), y.toDouble(), false) }
             .onFailure { Log.w(TAG, "Car map scale failed: ${it.message}") }
+        pulseCarProjector()
     }
 
     /**
@@ -482,6 +531,7 @@ object OrganicMapsBackend {
         resumeLocationIfPossible()
         runCatching { LocationState.nativeSwitchToNextMode() }
             .onFailure { Log.w(TAG, "Car map locate failed: ${it.message}") }
+        pulseCarProjector()
     }
 
     /** The full phone map is about to attach its own surface; pause the car surface. */
@@ -520,23 +570,18 @@ object OrganicMapsBackend {
         prepareCarMapStyle()
         val projector = CarMapProjector(
             context = appContext,
-            onFrame = { jpeg ->
-                _state.update {
-                    it.copy(
-                        carMapImage = jpeg,
-                        carMapRevision = it.carMapRevision + 1,
-                        carMapMime = CarMapProjector.MIME,
-                    )
-                }
-            },
+            onFrame = { jpeg -> publishCarMapFrame(jpeg) },
             onError = { message ->
                 Log.w(TAG, "Car map projector: $message")
             },
         )
         carProjector = projector
+        lastCarPulseLat = Double.NaN
+        lastCarPulseLon = Double.NaN
         projector.setActive(true)
         projector.setVisibleArea(carViewportLeft, carViewportTop, carViewportRight, carViewportBottom)
         projector.start()
+        projector.setNavigating(_state.value.isNavigating)
         resumeLocationIfPossible()
     }
 
@@ -544,7 +589,10 @@ object OrganicMapsBackend {
         mainHandler.removeCallbacks(startCarProjectorRunnable)
         val projector = carProjector ?: return
         carProjector = null
+        lastCarPulseLat = Double.NaN
+        lastCarPulseLon = Double.NaN
         projector.stop()
+        clearCarMapFrame()
         if (!_state.value.isNavigating && !uiVisible) {
             runCatching { organicMaps?.locationHelper?.stop() }
             _state.update { it.copy(locationActive = false, speedMps = 0f) }
@@ -555,6 +603,7 @@ object OrganicMapsBackend {
     fun onCarProjectorReady() {
         if (!carProjectionWanted) return
         carProjector?.setVisibleArea(carViewportLeft, carViewportTop, carViewportRight, carViewportBottom)
+        carProjector?.pulse()
         val snapshot = _state.value
         if (snapshot.route is RouteState.Navigating) return
         val focus = snapshot.destination ?: snapshot.selectedPlace
@@ -609,6 +658,7 @@ object OrganicMapsBackend {
                 MapStyle.set(style)
             }
         }.onFailure { Log.w(TAG, "Could not apply map style: ${it.message}") }
+        pulseCarProjector()
     }
 
     fun setVoiceGuidanceEnabled(enabled: Boolean) {
@@ -688,12 +738,9 @@ object OrganicMapsBackend {
         zoomTo(position.lat, position.lon, 14)
     }
 
-    /** Refreshes guidance; safe to call from the car service poll (main thread). */
+    /** Keeps the visible phone screen's guidance fresh between location fixes. */
     fun refreshForPoll() {
-        if (!_state.value.isNavigating) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastNavigationRefreshAt < POLL_REFRESH_MS) return
-        refreshNavigationInfo()
+        if (_state.value.isNavigating) refreshNavigationInfo()
     }
 
     // --------------------------------------------------------------- location
@@ -790,6 +837,10 @@ object OrganicMapsBackend {
                 speedMps = if (location.hasSpeed()) location.speed.coerceAtLeast(0f) else 0f,
             )
         }
+        pulseCarProjectorForLocation(
+            point,
+            moving = location.hasSpeed() && location.speed > 0.5f,
+        )
         if (!hadFix && _state.value.rendererReady) {
             zoomTo(point.lat, point.lon, 14)
         }
@@ -810,6 +861,7 @@ object OrganicMapsBackend {
     private fun zoomTo(lat: Double, lon: Double, zoom: Int = 15) {
         runCatching { Framework.nativeZoomToPoint(lat, lon, zoom, true) }
             .onFailure { Log.w(TAG, "Could not move map: ${it.message}") }
+        pulseCarProjector()
     }
 
     // ----------------------------------------------------------------- search
@@ -1271,6 +1323,7 @@ object OrganicMapsBackend {
                 notice = notice,
             )
         }
+        carProjector?.setNavigating(false)
         if (carProjector != null) {
             if (carProjectionWanted) carProjector?.setActive(true) else stopCarProjectorNow()
         }
@@ -1307,6 +1360,7 @@ object OrganicMapsBackend {
             } else snapshot
         }
         refreshNavigationInfo()
+        pulseCarProjector()
         if (pendingAutoStart) {
             pendingAutoStart = false
             // Start after the routing callback returns; calling start()
@@ -1666,7 +1720,6 @@ object OrganicMapsBackend {
         val snapshot = _state.value
         val route = snapshot.route
         if (route !is RouteState.Navigating) return
-        lastNavigationRefreshAt = SystemClock.uptimeMillis()
         val controller = RoutingController.get()
         val stillNavigating = runCatching { controller.isNavigating }.getOrDefault(false)
         if (!stillNavigating) {

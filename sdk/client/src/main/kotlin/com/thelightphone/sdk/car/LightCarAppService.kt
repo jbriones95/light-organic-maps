@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
@@ -35,6 +36,9 @@ interface LightCarAppHandler {
 
     /** Recenter/cycle the map location mode (`map_locate` command). */
     fun onMapLocate() {}
+
+    /** Light Car unbound from this app service; stop any projected work. */
+    fun onClientDisconnected() {}
 }
 
 /** Process-local registration point for the tool's [LightCarAppHandler]. */
@@ -58,6 +62,8 @@ class LightCarAppService : Service() {
         onProtocolMessage(message)
         true
     })
+    private val replyThread = HandlerThread("LightCarAppReplies").apply { start() }
+    private val replyHandler = Handler(replyThread.looper)
 
     override fun onCreate() {
         super.onCreate()
@@ -66,6 +72,19 @@ class LightCarAppService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder = messenger.binder
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        runCatching { LightCarAppRegistry.handler?.onClientDisconnected() }
+            .onFailure { Log.w(TAG, "Light Car app disconnect cleanup failed: ${it.message}") }
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        runCatching { LightCarAppRegistry.handler?.onClientDisconnected() }
+            .onFailure { Log.w(TAG, "Light Car app disconnect cleanup failed: ${it.message}") }
+        replyThread.quitSafely()
+        super.onDestroy()
+    }
 
     private fun onProtocolMessage(message: Message) {
         when (message.what) {
@@ -107,17 +126,23 @@ class LightCarAppService : Service() {
 
     private fun replyState(message: Message) {
         val replyTo = message.replyTo ?: return
+        val knownRevision = message.data?.getInt(LightCarProtocol.KEY_MAP_KNOWN_REVISION, 0) ?: 0
         val state = runCatching { LightCarAppRegistry.handler?.state() }
             .getOrNull()
             ?: LightCarAppState(ready = false, status = "Starting")
+        val includeMapImage = knownRevision <= 0 || knownRevision != state.mapRevision
         val reply = Message.obtain(null, LightCarProtocol.MSG_STATE_REPLY).apply {
-            data = state.toBundle()
+            data = state.toBundle(includeMapImage)
         }
-        runCatching { replyTo.send(reply) }
-            .onFailure { Log.w(TAG, "Light Car app state reply failed: ${it.message}") }
+        // Marshalling a map frame copies its bytes; keep that off the app's
+        // main thread. One reply thread preserves request/response order.
+        replyHandler.post {
+            runCatching { replyTo.send(reply) }
+                .onFailure { Log.w(TAG, "Light Car app state reply failed: ${it.message}") }
+        }
     }
 
-    private fun LightCarAppState.toBundle(): Bundle = Bundle().apply {
+    private fun LightCarAppState.toBundle(includeMapImage: Boolean = true): Bundle = Bundle().apply {
         putBoolean(LightCarProtocol.KEY_READY, ready)
         putString(LightCarProtocol.KEY_STATUS, status)
         putString(LightCarProtocol.KEY_TITLE, title)
@@ -138,7 +163,7 @@ class LightCarAppService : Service() {
         putString(LightCarProtocol.KEY_MAP_MIME, mapMime)
         putFloat(LightCarProtocol.KEY_SPEED_MPS, speedMps)
         putFloat(LightCarProtocol.KEY_SPEED_LIMIT_MPS, speedLimitMps)
-        if (mapImage != null) putByteArray(LightCarProtocol.KEY_MAP_IMAGE, mapImage)
+        if (includeMapImage && mapImage != null) putByteArray(LightCarProtocol.KEY_MAP_IMAGE, mapImage)
     }
 
     private companion object {
