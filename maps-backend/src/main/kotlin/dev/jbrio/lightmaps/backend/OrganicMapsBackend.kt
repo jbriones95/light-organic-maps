@@ -341,12 +341,16 @@ object OrganicMapsBackend {
             )
         }
         try {
+            val (versionCode, versionName) = runCatching {
+                val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+                info.longVersionCode.toInt() to (info.versionName ?: "0.0.0")
+            }.getOrDefault(1 to "0.0.0")
             val om = OrganicMaps(
                 ctx,
                 "lightmaps",
                 ctx.packageName,
-                1,
-                "0.1.0",
+                versionCode,
+                versionName,
             )
             organicMaps = om
             om.locationHelper.addListener(locationListener)

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.thelightphone.sdk.InitialScreen
+import com.thelightphone.sdk.LightSdkApplication
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.checkPermission
@@ -1444,6 +1445,12 @@ class AboutScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
+        val versionName = remember {
+            val context = LightSdkApplication.appContext
+            runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }.getOrNull() ?: "0.0.0"
+        }
         LightTheme(colors = themeColors) {
             Column(
                 modifier = Modifier
@@ -1468,7 +1475,7 @@ class AboutScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>
                     Spacer(Modifier.height(0.2f.verticalGridUnitsAsDp()))
                     LightText(text = "Maps", variant = LightTextVariant.Copy)
                     LightText(
-                        text = "Version 0.1.0",
+                        text = "Version $versionName",
                         variant = LightTextVariant.Detail,
                         lighten = true,
                         modifier = Modifier.padding(top = 0.1f.verticalGridUnitsAsDp()),
