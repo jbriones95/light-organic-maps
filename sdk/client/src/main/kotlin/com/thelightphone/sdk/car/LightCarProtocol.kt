@@ -54,6 +54,8 @@ object LightCarProtocol {
     const val KEY_MAP_REVISION = "map_revision"
     const val KEY_MAP_KNOWN_REVISION = "map_known_revision"
     const val KEY_MAP_MIME = "map_mime"
+    /** Structured turn direction key; clients fall back to title text when absent. */
+    const val KEY_MANEUVER = "maneuver"
     const val KEY_TEXT = "text"
     const val KEY_SPEED_MPS = "speed_mps"
     const val KEY_SPEED_LIMIT_MPS = "speed_limit_mps"
@@ -110,6 +112,8 @@ data class LightCarAppState(
     val mapImage: ByteArray? = null,
     val mapRevision: Int = 0,
     val mapMime: String = "",
+    /** Structured turn direction for navigation guidance, e.g. "left", "slight_right". */
+    val maneuver: String = "",
     /** Current GPS speed and road speed limit in m/s (limit < 0 when unknown). */
     val speedMps: Float = 0f,
     val speedLimitMps: Float = -1f,

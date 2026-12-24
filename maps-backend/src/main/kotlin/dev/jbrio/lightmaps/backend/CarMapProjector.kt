@@ -56,6 +56,7 @@ internal class CarMapProjector(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val active = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val readyNotified = AtomicBoolean(false)
     private var reader: ImageReader? = null
     private var worker: HandlerThread? = null
 
@@ -72,6 +73,10 @@ internal class CarMapProjector(
     private var surface: Surface? = null
 
     private var lastCaptureAt = 0L
+    private var framesReadyAtMs = 0L
+
+    @Volatile
+    private var framesReady = false
 
     @Volatile
     private var navigating = false
@@ -108,6 +113,9 @@ internal class CarMapProjector(
             reader = imageReader
             worker = thread
             lastCaptureAt = 0L
+            framesReady = false
+            framesReadyAtMs = 0L
+            readyNotified.set(false)
             fastUntilMs = CarMapPacing.extendFastUntil(
                 SystemClock.uptimeMillis(),
                 0L,
@@ -171,12 +179,7 @@ internal class CarMapProjector(
                     override fun onRenderingRestored() = Unit
 
                     override fun onRenderingInitializationFinished() {
-                        mainHandler.post {
-                            if (!closed.get()) {
-                                applyVisibleRect()
-                                OrganicMapsBackend.onCarProjectorReady()
-                            }
-                        }
+                        mainHandler.post { notifyRendererReady() }
                     }
                 },
                 {
@@ -194,13 +197,6 @@ internal class CarMapProjector(
         owner.moveToResumed()
         val container = FrameLayout(context).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
-            addView(
-                view,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
         }
         carPresentation.setContentView(container)
         try {
@@ -211,6 +207,7 @@ internal class CarMapProjector(
             runCatching { display.release() }
             return false
         }
+        attachMapViewWhenLaidOut(container, view)
 
         virtualDisplay = display
         presentation = carPresentation
@@ -224,12 +221,7 @@ internal class CarMapProjector(
             OrganicMapsBackend.onRendererCreated()
             // When the process-wide engine already existed, the init-finished
             // callback above may not repeat for this new surface.
-            mainHandler.postDelayed({
-                if (!closed.get()) {
-                    applyVisibleRect()
-                    OrganicMapsBackend.onCarProjectorReady()
-                }
-            }, READY_FALLBACK_DELAY_MS)
+            mainHandler.postDelayed({ notifyRendererReady() }, READY_FALLBACK_DELAY_MS)
         }
         return true
     }
@@ -247,8 +239,7 @@ internal class CarMapProjector(
             override fun onRenderingRestored() = Unit
 
             override fun onRenderingInitializationFinished() {
-                applyVisibleRect()
-                OrganicMapsBackend.onCarProjectorReady()
+                mainHandler.post { notifyRendererReady() }
             }
         })
         carMap.setCallbackUnsupported {
@@ -262,13 +253,19 @@ internal class CarMapProjector(
         surface = imageSurface
         if (Map.isEngineCreated()) {
             OrganicMapsBackend.onRendererCreated()
-            mainHandler.postDelayed({
-                if (!closed.get()) {
-                    applyVisibleRect()
-                    OrganicMapsBackend.onCarProjectorReady()
-                }
-            }, READY_FALLBACK_DELAY_MS)
+            mainHandler.postDelayed({ notifyRendererReady() }, READY_FALLBACK_DELAY_MS)
         }
+    }
+
+    /** Main thread. Marks the map initialized before the first frame is sent. */
+    private fun notifyRendererReady() {
+        if (closed.get() || !readyNotified.compareAndSet(false, true)) return
+        applyVisibleRect()
+        OrganicMapsBackend.onCarProjectorReady()
+        framesReadyAtMs = SystemClock.uptimeMillis() + READY_FRAME_DELAY_MS
+        framesReady = true
+        lastCaptureAt = 0L
+        pulse()
     }
 
     fun setActive(value: Boolean) {
@@ -331,6 +328,7 @@ internal class CarMapProjector(
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
         active.set(false)
+        framesReady = false
         runCatching { reader?.setOnImageAvailableListener(null, null) }
         if (usedPresentation) {
             runCatching { presentation?.dismiss() }
@@ -377,8 +375,9 @@ internal class CarMapProjector(
             null
         } ?: return
         try {
-            if (!active.get()) return
+            if (!active.get() || !framesReady) return
             val now = SystemClock.uptimeMillis()
+            if (now < framesReadyAtMs) return
             if (now - lastCaptureAt < CarMapPacing.intervalMs(now, navigating, fastUntilMs)) return
             lastCaptureAt = now
             val jpeg = imageToJpeg(image) ?: return
@@ -465,6 +464,7 @@ internal class CarMapProjector(
         private const val CAR_DISPLAY_FPS = 15f
         private const val JPEG_QUALITY = 62
         private const val READY_FALLBACK_DELAY_MS = 450L
+        private const val READY_FRAME_DELAY_MS = 80L
         private const val WORKER_JOIN_MS = 600L
         private const val VIRTUAL_DISPLAY_NAME = "LightMapsCarMap"
         private const val TAG = "LightMapsCarMap"

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -26,13 +27,6 @@ fun mapHostContainer(viewContext: Context, mapView: MapView): FrameLayout {
         setBackgroundColor(Color.BLACK)
     }
     (mapView.parent as? ViewGroup)?.removeView(mapView)
-    container.addView(
-        mapView,
-        FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT,
-        ),
-    )
     val density = viewContext.resources.displayMetrics.density
     val attribution = TextView(viewContext).apply {
         text = viewContext.getString(R.string.maps_attribution)
@@ -52,7 +46,59 @@ fun mapHostContainer(viewContext: Context, mapView: MapView): FrameLayout {
             setMargins((8 * density).toInt(), 0, 0, (6 * density).toInt())
         },
     )
+    attachMapViewWhenLaidOut(container, mapView)
     return container
+}
+
+/**
+ * Adds [mapView] behind an already laid-out container at its real size. This
+ * keeps the first SurfaceView surface at the final viewport instead of
+ * creating a tiny surface and immediately resizing it (a visible reinit on the
+ * phone and in the projected stream).
+ */
+internal fun attachMapViewWhenLaidOut(container: FrameLayout, mapView: MapView) {
+    fun attach() {
+        if (mapView.parent === container) return
+        if (!container.isAttachedToWindow || container.width <= 0 || container.height <= 0) return
+        val width = container.width
+        val height = container.height
+        (mapView.parent as? ViewGroup)?.removeView(mapView)
+        mapView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        mapView.layout(0, 0, width, height)
+        container.addView(
+            mapView,
+            0,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+    if (container.isAttachedToWindow && container.width > 0 && container.height > 0) {
+        attach()
+    } else {
+        container.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                view: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                if (view.width > 0 && view.height > 0 && view.isAttachedToWindow) {
+                    view.removeOnLayoutChangeListener(this)
+                    view.post { attach() }
+                }
+            }
+        })
+    }
 }
 
 /**

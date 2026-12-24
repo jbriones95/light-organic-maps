@@ -104,14 +104,6 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
         OrganicMapsBackend.onUiShown()
     }
 
-    override fun willHide() {
-        OrganicMapsBackend.onUiHidden()
-    }
-
-    override fun onAppPause() {
-        OrganicMapsBackend.onUiHidden()
-    }
-
     private fun openSearch() {
         editText(
             title = "SEARCH DESTINATION",

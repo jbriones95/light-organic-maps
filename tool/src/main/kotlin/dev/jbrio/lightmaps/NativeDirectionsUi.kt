@@ -27,6 +27,7 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.jbrio.lightmaps.backend.RouteInstruction
+import dev.jbrio.lightmaps.backend.RouteManeuver
 import dev.jbrio.lightmaps.backend.RouteProfile
 import dev.jbrio.lightmaps.backend.RouteState
 import dev.jbrio.lightmaps.backend.TransitLeg
@@ -87,6 +88,27 @@ internal fun transitLegDetailLines(leg: TransitLeg): List<String> {
         val summary = listOf(stops, time).filter { it.isNotBlank() }.joinToString(", ")
         if (summary.isNotBlank()) add(summary)
     }
+}
+
+internal fun maneuverIcon(maneuver: RouteManeuver): LightIconConfiguration = when (maneuver) {
+    RouteManeuver.Straight -> LightIcons.DIRECTIONS_STRAIGHT
+    RouteManeuver.SlightLeft -> LightIcons.DIRECTIONS_SLIGHT_LEFT
+    RouteManeuver.Left, RouteManeuver.SharpLeft -> LightIcons.DIRECTIONS_LEFT
+    RouteManeuver.SlightRight -> LightIcons.DIRECTIONS_SLIGHT_RIGHT
+    RouteManeuver.Right, RouteManeuver.SharpRight -> LightIcons.DIRECTIONS_RIGHT
+    RouteManeuver.UTurnLeft -> LightIcons.DIRECTIONS_U_TURN_LEFT
+    RouteManeuver.UTurnRight -> LightIcons.DIRECTIONS_U_TURN_RIGHT
+    RouteManeuver.Roundabout -> LightIcons.DIRECTIONS_ROUNDABOUT
+    RouteManeuver.Arrival -> LightIcons.DIRECTIONS_ARRIVAL
+    RouteManeuver.Ferry -> LightIcons.DIRECTIONS_FERRY
+}
+
+internal fun instructionIcon(
+    instruction: RouteInstruction?,
+    fallbackTitle: String = instruction?.title.orEmpty(),
+): LightIconConfiguration {
+    instruction?.maneuver?.let { return maneuverIcon(it) }
+    return instructionIcon(fallbackTitle)
 }
 
 internal fun instructionIcon(title: String): LightIconConfiguration {
@@ -374,7 +396,7 @@ internal fun CenteredTurnInstruction(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         LightIcon(
-            icon = instructionIcon(title),
+            icon = instructionIcon(instruction, title),
             size = 3.2f,
             contentDescription = null,
         )
@@ -414,7 +436,7 @@ internal fun TurnInstructionHeader(
         verticalAlignment = Alignment.Top,
     ) {
         LightIcon(
-            icon = instructionIcon(title),
+            icon = instructionIcon(instruction, title),
             size = iconSize,
             contentDescription = null,
             modifier = Modifier.padding(end = 0.75f.gridUnitsAsDp()),

@@ -10,13 +10,14 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 .\gradlew.bat :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 39 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 41 tests, 0 failures or errors.
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
 | `MapsModelsTest` (`maps-backend`) | 16 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning |
 | `CarMapPacingTest` (`maps-backend`) | 3 | Active navigation frame pacing, idle keep-alive pacing, and pulse deadlines for projected map frames |
-| `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames and search items |
+| `ManeuverIconTest` (`tool`) | 2 | Structured turn arrows overriding conflicting street names, with title fallback for restored routes |
+| `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames, maneuver keys and search items |
 | `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
 
 ```powershell
@@ -101,7 +102,8 @@ Phone:
    Open MAP during guidance to check the inline Organic Maps canvas and
    attribution, then Back to return to guidance. Open the Map page from the
    route form to check its info band and bottom actions, and open and close it
-   several times to make sure the shared `MapView` is reattached cleanly.
+   several times: the map surface should appear at its final size without a
+   tiny-frame flash or location restart.
 6. Turn location permission off and on from Light's settings to confirm the
    permission flow still works.
 
@@ -109,11 +111,17 @@ Light Car:
 
 7. Install Light Car, open the projected launcher and open Maps. Light Car
    sends `project_start`; the map page should show frames from Maps with the
-   guidance band and `BACK`, `SEARCH`, `START/STOP`, `NEXT`.
+   guidance band and `BACK`, `SEARCH`, `START/STOP`, `NEXT`. The first map
+   frame should already be positioned and styled, without a partial frame or
+   viewport jump.
 8. Tap `SEARCH`, type an address on the car keyboard (number row, QWERTY,
    hyphen and delete, with `CANCEL / SPACE / SEARCH`) and submit. Select a
    result; Maps should plan a route from the current location and start
    guidance. Drag, pinch and double-tap the map to pan, zoom and recenter.
+   Turn arrows should match the instruction even when a street name contains
+   "Left" or "Right". Spoken guidance and supported media playback should be
+   heard through the car while the phone's media output stays muted; the
+   session page's Test chime should play through the car.
 9. Leave the map page, or disconnect Light Car, and confirm frames stop
    (`project_stop` or service unbind); when not navigating, the navigation
    foreground service and its notification should also stop. On the projected

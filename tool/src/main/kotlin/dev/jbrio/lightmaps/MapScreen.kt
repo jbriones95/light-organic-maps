@@ -67,7 +67,6 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
     }
 
     override fun willHide() {
-        OrganicMapsBackend.onUiHidden()
         OrganicMapsBackend.onMapScreenHidden()
     }
 

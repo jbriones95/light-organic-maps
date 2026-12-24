@@ -94,7 +94,27 @@ data class TransitLeg(
 data class RouteSummary(val distanceMeters: Double, val durationSeconds: Int)
 
 /** One guidance line shown in navigation and on the car screen. */
-data class RouteInstruction(val title: String, val detail: String = "")
+/** Structured turn direction from the native router, independent of street names. */
+enum class RouteManeuver(val iconKey: String) {
+    Straight("straight"),
+    SlightLeft("slight_left"),
+    Left("left"),
+    SharpLeft("sharp_left"),
+    SlightRight("slight_right"),
+    Right("right"),
+    SharpRight("sharp_right"),
+    UTurnLeft("uturn_left"),
+    UTurnRight("uturn_right"),
+    Roundabout("roundabout"),
+    Arrival("arrival"),
+    Ferry("ferry"),
+}
+
+data class RouteInstruction(
+    val title: String,
+    val detail: String = "",
+    val maneuver: RouteManeuver? = null,
+)
 
 enum class PlanningPhase { Building, Ready, NeedsMaps, Error }
 

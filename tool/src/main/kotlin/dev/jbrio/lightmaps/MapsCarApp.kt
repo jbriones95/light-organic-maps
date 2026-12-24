@@ -65,6 +65,7 @@ fun MapsSnapshot.toCarState(
                 album = summary,
                 playing = true,
                 hasQueue = false,
+                maneuver = route.instruction?.maneuver?.iconKey.orEmpty(),
             )
         }
 

@@ -5,6 +5,7 @@ import dev.jbrio.lightmaps.backend.LightPlace
 import dev.jbrio.lightmaps.backend.MapsSnapshot
 import dev.jbrio.lightmaps.backend.PlanningPhase
 import dev.jbrio.lightmaps.backend.RouteInstruction
+import dev.jbrio.lightmaps.backend.RouteManeuver
 import dev.jbrio.lightmaps.backend.RouteProfile
 import dev.jbrio.lightmaps.backend.RouteState
 import dev.jbrio.lightmaps.backend.RouteSummary
@@ -204,15 +205,16 @@ class MapsCarAppTest {
             route = RouteState.Navigating(
                 destination = place,
                 profile = RouteProfile.Car,
-                instruction = RouteInstruction("Turn right onto Market St", "in 200 m"),
+                instruction = RouteInstruction("Turn left onto Right Fork Road", "in 200 m", RouteManeuver.Left),
                 summary = RouteSummary(3500.0, 720),
             ),
         ).toCarState(imperial = false)
         assertTrue(car.ready)
         assertEquals("Navigating", car.status)
-        assertEquals("Turn right onto Market St", car.title)
+        assertEquals("Turn left onto Right Fork Road", car.title)
         assertEquals("in 200 m", car.subtitle)
         assertEquals("12 mins / 3.5 km", car.album)
+        assertEquals("left", car.maneuver)
         assertTrue(car.playing)
     }
 

@@ -161,6 +161,7 @@ class LightCarAppService : Service() {
         putBoolean(LightCarProtocol.KEY_SHUFFLE, shuffle)
         putInt(LightCarProtocol.KEY_MAP_REVISION, mapRevision)
         putString(LightCarProtocol.KEY_MAP_MIME, mapMime)
+        putString(LightCarProtocol.KEY_MANEUVER, maneuver)
         putFloat(LightCarProtocol.KEY_SPEED_MPS, speedMps)
         putFloat(LightCarProtocol.KEY_SPEED_LIMIT_MPS, speedLimitMps)
         if (includeMapImage && mapImage != null) putByteArray(LightCarProtocol.KEY_MAP_IMAGE, mapImage)

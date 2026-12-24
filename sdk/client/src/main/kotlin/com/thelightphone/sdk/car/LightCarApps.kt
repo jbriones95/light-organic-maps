@@ -291,6 +291,7 @@ class LightCarAppClient internal constructor(
             mapImage = mapImage,
             mapRevision = revision,
             mapMime = data?.getString(LightCarProtocol.KEY_MAP_MIME).orEmpty(),
+            maneuver = data?.getString(LightCarProtocol.KEY_MANEUVER).orEmpty(),
             speedMps = data?.getFloat(LightCarProtocol.KEY_SPEED_MPS, 0f) ?: 0f,
             speedLimitMps = data?.getFloat(LightCarProtocol.KEY_SPEED_LIMIT_MPS, -1f) ?: -1f,
         )

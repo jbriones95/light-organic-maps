@@ -95,7 +95,9 @@ surface into an off-screen `ImageReader` at 1280x720 and publishes JPEG frames
 while Light Car's map page is open. It sends the visible map rectangle to the
 engine so the route and vehicle arrow stay clear of the guidance band and
 bottom bar. The `Presentation`/`VirtualDisplay` path is tried first, with a
-direct `Map` surface fallback when needed.
+direct `Map` surface fallback when needed. The phone and car map surfaces attach
+at their final laid-out size, and the projector waits for renderer
+initialization before publishing its first frame.
 
 To keep projection inexpensive in the background, the virtual display is
 requested at 15 fps, frames are encoded on a worker thread without an extra
@@ -143,10 +145,10 @@ Organic Maps.
 | `map_viewport` | Set the visible map rectangle from the car layout |
 
 Map frame fields (`map_image`, `map_revision`, `map_mime`, `speed_mps`,
-`speed_limit_mps`) and guidance text fields are described in the Light Car
-protocol documentation. State requests and commands may include
-`map_known_revision`; when it matches `map_revision`, the reply omits the
-unchanged `map_image` bytes.
+`speed_limit_mps`), guidance text (`title`, `subtitle`, `album`) and the
+structured turn direction (`maneuver`) are described in the Light Car protocol
+documentation. State requests and commands may include `map_known_revision`;
+when it matches `map_revision`, the reply omits the unchanged `map_image` bytes.
 
 ## Build
 
@@ -191,9 +193,10 @@ the signing configuration before a production release.
 ## Limitations
 
 - Voice guidance uses the Android TextToSpeech engine and voice installed on
-  the phone, and plays through the phone's audio route. On Light Phone III this
-  is the Light Speech engine with its English voice model. Guidance is also
-  visual on the phone and car screen.
+  the phone. On Light Phone III this is the Light Speech engine with its English
+  voice model. Guidance is also visual on the phone and car screen. While Light
+  Car is projecting, voice guidance is captured as media speech and played
+  through the car while phone media output is muted.
 - The car map is a JPEG frame stream over the Light Car protocol, not a native
   surface handoff.
 - Detailed search and routing need the relevant offline region.

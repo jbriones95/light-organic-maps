@@ -132,7 +132,7 @@ class NavigationStepsScreen(sealedActivity: SealedLightActivity) : SimpleLightSc
             verticalAlignment = Alignment.Top,
         ) {
             LightIcon(
-                icon = instructionIcon(step.title),
+                icon = instructionIcon(step, step.title),
                 size = 2.2f,
                 contentDescription = null,
                 modifier = Modifier.padding(end = 0.85f.gridUnitsAsDp()),

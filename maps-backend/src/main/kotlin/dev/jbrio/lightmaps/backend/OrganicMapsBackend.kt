@@ -10,6 +10,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.organicmaps.sdk.Framework
 import app.organicmaps.sdk.Map
 import app.organicmaps.sdk.MapStyle
@@ -101,6 +104,7 @@ object OrganicMapsBackend {
     private var lastCarPulseLon = Double.NaN
     private var deviceMapVisible = false
     private var uiVisible = false
+    private var processLifecycleRegistered = false
     private var carViewportLeft = 0f
     private var carViewportTop = 0f
     private var carViewportRight = 1f
@@ -117,12 +121,22 @@ object OrganicMapsBackend {
     private var probeIndex = 0
     private var probeSteps = mutableListOf<RouteInstruction>()
     private var probeCurrentTitle = ""
+    private var probeCurrentManeuver: RouteManeuver? = null
     private var probeCurrentSignature = ""
     private var probeLegStartMeters = 0.0
     private var probeBaseTime = 0L
     private var probeLastInfo: RoutingInfo? = null
     private var probeLastInfoCum = 0.0
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val processLifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            onUiShown()
+        }
+
+        override fun onStop(owner: LifecycleOwner) {
+            onUiHidden()
+        }
+    }
     private val startCarProjectorRunnable = Runnable {
         if (carProjectionWanted && !deviceMapVisible) ensureCarProjector()
     }
@@ -340,6 +354,10 @@ object OrganicMapsBackend {
         // A headless start (Light Car binding the service first) still needs to
         // know whether location was already allowed by the user.
         locationPermissionGranted = hasOrganicMapsLocationPermission(ctx)
+        if (!processLifecycleRegistered) {
+            processLifecycleRegistered = true
+            ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
+        }
         voiceGuidanceEnabled = prefs?.getBoolean(KEY_VOICE_GUIDANCE, true) ?: true
         loadRecents()
         _state.update {
@@ -545,7 +563,7 @@ object OrganicMapsBackend {
         // The car renderer uses Organic Maps' vehicle style; restore the phone
         // tone only if the off-screen projector was actually active.
         if (hadCarProjector) {
-            runCatching { if (Map.isEngineCreated()) MapStyle.set(styleFor(_state.value.mapTone)) }
+            if (Map.isEngineCreated()) applyMapStyle(styleFor(_state.value.mapTone))
         }
     }
 
@@ -634,10 +652,17 @@ object OrganicMapsBackend {
 
     /** Called by the host before constructing a MapView so the preferred tone is used. */
     fun prepareMapStyle() {
-        val style = styleFor(_state.value.mapTone)
+        applyMapStyle(styleFor(_state.value.mapTone))
+    }
+
+    private fun applyMapStyle(style: MapStyle) {
         runCatching {
-            if (Map.isEngineCreated()) MapStyle.set(style) else MapStyle.mark(style)
-        }.onFailure { Log.w(TAG, "Could not prepare map style: ${it.message}") }
+            if (Map.isEngineCreated()) {
+                if (MapStyle.get() != style) MapStyle.set(style)
+            } else {
+                MapStyle.mark(style)
+            }
+        }.onFailure { Log.w(TAG, "Could not apply map style: ${it.message}") }
     }
 
     /**
@@ -645,21 +670,13 @@ object OrganicMapsBackend {
      * (higher-contrast road styling) for the car display.
      */
     private fun prepareCarMapStyle() {
-        val style = styleForCar(_state.value.mapTone)
-        runCatching {
-            if (Map.isEngineCreated()) MapStyle.set(style) else MapStyle.mark(style)
-        }.onFailure { Log.w(TAG, "Could not prepare car map style: ${it.message}") }
+        applyMapStyle(styleForCar(_state.value.mapTone))
     }
 
     fun setMapTone(tone: MapTone) {
         if (_state.value.mapTone == tone) return
         _state.update { it.copy(mapTone = tone) }
-        runCatching {
-            if (Map.isEngineCreated()) {
-                val style = if (carProjector != null) styleForCar(tone) else styleFor(tone)
-                MapStyle.set(style)
-            }
-        }.onFailure { Log.w(TAG, "Could not apply map style: ${it.message}") }
+        applyMapStyle(if (carProjector != null) styleForCar(tone) else styleFor(tone))
         pulseCarProjector()
     }
 
@@ -865,7 +882,9 @@ object OrganicMapsBackend {
     }
 
     private fun zoomTo(lat: Double, lon: Double, zoom: Int = 15) {
-        runCatching { Framework.nativeZoomToPoint(lat, lon, zoom, true) }
+        // Snap rather than animate: e-ink and car projection frame pacing make
+        // animated flyovers during startup and selection look rough.
+        runCatching { Framework.nativeZoomToPoint(lat, lon, zoom, false) }
             .onFailure { Log.w(TAG, "Could not move map: ${it.message}") }
         pulseCarProjector()
     }
@@ -1427,6 +1446,7 @@ object OrganicMapsBackend {
         probeSteps = mutableListOf()
         probeLegStartMeters = 0.0
         probeCurrentTitle = instructionTitle(initial, route.profile)
+        probeCurrentManeuver = maneuverFor(initial, route.profile)
         probeCurrentSignature = instructionSignature(initial, probeCurrentTitle)
         probeLastInfo = initial
         probeLastInfoCum = 0.0
@@ -1470,10 +1490,12 @@ object OrganicMapsBackend {
                         probeSteps += RouteInstruction(
                             title = probeCurrentTitle,
                             detail = "in ${formatDistanceMeters(leg, imperial)}",
+                            maneuver = probeCurrentManeuver,
                         )
                     }
                     probeLegStartMeters = turnCum
                     probeCurrentTitle = title
+                    probeCurrentManeuver = maneuverFor(info, probeProfile)
                     probeCurrentSignature = signature
                     if (isArrivedInfo(info, probeProfile)) {
                         probeLastInfo = info
@@ -1493,6 +1515,7 @@ object OrganicMapsBackend {
                 probeSteps += RouteInstruction(
                     title = probeCurrentTitle,
                     detail = "in ${formatDistanceMeters(leg, imperial)}",
+                    maneuver = probeCurrentManeuver,
                 )
             }
             finishNativeStepProbe(token, probeSteps.toList())
@@ -1618,6 +1641,7 @@ object OrganicMapsBackend {
             turnSteps + RouteInstruction(
                 title = "Arrive at ${route.destination.title}",
                 detail = "Destination reached",
+                maneuver = RouteManeuver.Arrival,
             )
         }
         probedRouteSteps = capturedSteps
@@ -1878,14 +1902,52 @@ object OrganicMapsBackend {
             distance >= 0 -> "in ${formatDistanceMeters(distance, imperial)}"
             else -> info.currentStreet.orEmpty()
         }
-        val primary = RouteInstruction(title, detail)
+        val primary = RouteInstruction(title, detail, maneuverFor(info, profile))
         val next = if (info.hasNextNextTurn()) {
             val nextLead = carDirectionLabel(info.nextCarDirection, info.exitNum)
             val nextStreet = info.nextNextStreet?.trim().orEmpty()
             val nextTitle = if (nextStreet.isNotEmpty()) "$nextLead onto $nextStreet" else nextLead
-            RouteInstruction(nextTitle, "")
+            RouteInstruction(nextTitle, "", carManeuver(info.nextCarDirection))
         } else null
         return primary to next
+    }
+
+    private fun maneuverFor(info: RoutingInfo, profile: RouteProfile): RouteManeuver =
+        if (profile == RouteProfile.Walk) {
+            pedestrianManeuver(info.pedestrianDirection)
+        } else {
+            carManeuver(info.carDirection)
+        }
+
+    private fun carManeuver(direction: CarDirection): RouteManeuver = when (direction) {
+        CarDirection.NoTurn,
+        CarDirection.GoStraight,
+        CarDirection.StartAtEndOfStreet,
+        -> RouteManeuver.Straight
+        CarDirection.TurnRight -> RouteManeuver.Right
+        CarDirection.TurnSharpRight -> RouteManeuver.SharpRight
+        CarDirection.TurnSlightRight -> RouteManeuver.SlightRight
+        CarDirection.TurnLeft -> RouteManeuver.Left
+        CarDirection.TurnSharpLeft -> RouteManeuver.SharpLeft
+        CarDirection.TurnSlightLeft -> RouteManeuver.SlightLeft
+        CarDirection.UTurnLeft -> RouteManeuver.UTurnLeft
+        CarDirection.UTurnRight -> RouteManeuver.UTurnRight
+        CarDirection.EnterRoundAbout,
+        CarDirection.LeaveRoundAbout,
+        CarDirection.StayOnRoundAbout,
+        -> RouteManeuver.Roundabout
+        CarDirection.ReachedYourDestination -> RouteManeuver.Arrival
+        CarDirection.ExitHighwayToLeft -> RouteManeuver.SlightLeft
+        CarDirection.ExitHighwayToRight -> RouteManeuver.SlightRight
+    }
+
+    private fun pedestrianManeuver(direction: PedestrianDirection): RouteManeuver = when (direction) {
+        PedestrianDirection.NoTurn,
+        PedestrianDirection.GoStraight,
+        -> RouteManeuver.Straight
+        PedestrianDirection.TurnLeft -> RouteManeuver.Left
+        PedestrianDirection.TurnRight -> RouteManeuver.Right
+        PedestrianDirection.ReachedYourDestination -> RouteManeuver.Arrival
     }
 
     private fun carDirectionLabel(direction: CarDirection, exitNum: Int): String = when (direction) {
