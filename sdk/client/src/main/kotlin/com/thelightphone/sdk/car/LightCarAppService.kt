@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Process
 import android.util.Log
 
 /** Implemented by a tool opting into the SDK's `light-car` capability. */
@@ -86,7 +87,16 @@ class LightCarAppService : Service() {
         super.onDestroy()
     }
 
+    private fun isAllowedCaller(uid: Int): Boolean =
+        LightCarCallerPolicy.isAllowed(uid, Process.myUid()) { packageManager.getPackagesForUid(it) }
+
+    // Messenger fills sendingUid from Binder.getCallingUid() on its binder
+    // thread before posting to this handler, so it identifies the real caller.
     private fun onProtocolMessage(message: Message) {
+        if (!isAllowedCaller(message.sendingUid)) {
+            Log.w(TAG, "Rejected Light Car message from uid ${message.sendingUid}")
+            return
+        }
         when (message.what) {
             LightCarProtocol.MSG_STATE_REQUEST -> replyState(message)
             LightCarProtocol.MSG_COMMAND -> {
