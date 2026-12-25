@@ -45,8 +45,8 @@ class NavigationStepsScreen(sealedActivity: SealedLightActivity) : SimpleLightSc
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
-        val snapshot by OrganicMapsBackend.state.collectAsState()
-        val route = snapshot.route as? RouteState.Navigating
+        val navigation by OrganicMapsBackend.navigation.collectAsState()
+        val route = navigation.route as? RouteState.Navigating
         val imperial = usesImperialUnits()
         val summary = route?.summary?.let { formatDirectionsSummary(it, imperial) } ?: ""
 

@@ -35,9 +35,16 @@ import app.organicmaps.sdk.sound.TtsPlayer
 import app.organicmaps.sdk.util.Config
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
 /**
@@ -51,7 +58,26 @@ object OrganicMapsBackend {
     private const val KEY_VOICE_GUIDANCE = "voice_guidance"
 
     private val _state = MutableStateFlow(MapsSnapshot())
+    /** Full compatibility snapshot for the car endpoint and cross-cutting reads. */
     val state: StateFlow<MapsSnapshot> = _state.asStateFlow()
+
+    // Narrow, distinct projections so screens only recompose for what they read.
+    private val stateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun <T> narrow(select: (MapsSnapshot) -> T): StateFlow<T> = _state
+        .map(select)
+        .distinctUntilChanged()
+        .stateIn(stateScope, SharingStarted.Eagerly, select(_state.value))
+
+    val location: StateFlow<LocationSnapshot> = narrow { it.toLocationSnapshot() }
+    val locationStatus: StateFlow<LocationStatus> = narrow { it.toLocationStatus() }
+    val navigation: StateFlow<NavigationSnapshot> = narrow { it.toNavigationSnapshot() }
+    val places: StateFlow<PlacesSnapshot> = narrow { it.toPlacesSnapshot() }
+    val projection: StateFlow<ProjectionSnapshot> = narrow { it.toProjectionSnapshot() }
+    val settings: StateFlow<SettingsSnapshot> = narrow { it.toSettingsSnapshot() }
+    val searchState: StateFlow<SearchState> = narrow { it.search }
+    val offlineState: StateFlow<OfflineState> = narrow { it.offline }
+    val noticeState: StateFlow<String?> = narrow { it.notice }
 
     private var context: Context? = null
     private var prefs: SharedPreferences? = null

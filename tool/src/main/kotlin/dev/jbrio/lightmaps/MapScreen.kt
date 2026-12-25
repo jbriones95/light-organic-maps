@@ -3,7 +3,6 @@ package dev.jbrio.lightmaps
 import android.Manifest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,11 +15,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.viewinterop.AndroidView
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.checkPermission
@@ -39,18 +36,16 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.jbrio.lightmaps.backend.LightPlace
-import dev.jbrio.lightmaps.backend.MapsSnapshot
-import dev.jbrio.lightmaps.backend.OrganicMapHostHolder
 import dev.jbrio.lightmaps.backend.OrganicMapsBackend
 import dev.jbrio.lightmaps.backend.PlanningPhase
 import dev.jbrio.lightmaps.backend.RouteProfile
 import dev.jbrio.lightmaps.backend.RouteState
 import dev.jbrio.lightmaps.backend.SearchState
 import dev.jbrio.lightmaps.backend.formatDirectionsSummary
-import dev.jbrio.lightmaps.backend.mapHostContainer
 import dev.jbrio.lightmaps.backend.usesImperialUnits
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.compose.ui.Alignment
 
 /**
  * The Organic Maps canvas as a secondary Directions-style page: top status
@@ -94,7 +89,11 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
-        val snapshot by OrganicMapsBackend.state.collectAsState()
+        val projection by OrganicMapsBackend.projection.collectAsState()
+        val navigation by OrganicMapsBackend.navigation.collectAsState()
+        val places by OrganicMapsBackend.places.collectAsState()
+        val search by OrganicMapsBackend.searchState.collectAsState()
+        val notice by OrganicMapsBackend.noticeState.collectAsState()
         val permissionLauncher = rememberPermissionRequestLauncher(Manifest.permission.ACCESS_FINE_LOCATION)
         var hasLocationPermission by remember { mutableStateOf(false) }
         var permissionPoll by remember { mutableIntStateOf(0) }
@@ -117,7 +116,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                 pendingRoute = null
                 OrganicMapsBackend.requestRoute(
                     place,
-                    OrganicMapsBackend.state.value.travelProfile,
+                    OrganicMapsBackend.settings.value.travelProfile,
                     autoStart = true,
                 )
             }
@@ -141,7 +140,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
             if (hasLocationPermission) {
                 OrganicMapsBackend.requestRoute(
                     place,
-                    OrganicMapsBackend.state.value.travelProfile,
+                    OrganicMapsBackend.settings.value.travelProfile,
                     autoStart = true,
                 )
             } else {
@@ -152,8 +151,8 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
             }
         }
 
-        LaunchedEffect(resumeTick, snapshot.backendReady) {
-            if (!snapshot.backendReady) return@LaunchedEffect
+        LaunchedEffect(resumeTick, projection.backendReady) {
+            if (!projection.backendReady) return@LaunchedEffect
             val granted = readLocationPermission()
             if (granted) {
                 applyGranted()
@@ -176,21 +175,21 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
             }
         }
 
-        LaunchedEffect(snapshot.isNavigating) {
-            if (!snapshot.isNavigating) return@LaunchedEffect
+        LaunchedEffect(navigation.isNavigating) {
+            if (!navigation.isNavigating) return@LaunchedEffect
             while (isActive) {
                 OrganicMapsBackend.refreshForPoll()
                 delay(5_000)
             }
         }
 
-        LaunchedEffect(snapshot.notice) {
-            val notice = snapshot.notice ?: return@LaunchedEffect
+        LaunchedEffect(notice) {
+            val activeNotice = notice ?: return@LaunchedEffect
             delay(5000)
-            if (OrganicMapsBackend.state.value.notice == notice) OrganicMapsBackend.dismissNotice()
+            if (OrganicMapsBackend.noticeState.value == activeNotice) OrganicMapsBackend.dismissNotice()
         }
 
-        val searchActive = snapshot.search !is SearchState.Idle
+        val searchActive = search !is SearchState.Idle
         LaunchedEffect(searchActive) {
             if (searchActive) navigateTo(::SearchResultsScreen)
         }
@@ -201,7 +200,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                     .fillMaxSize()
                     .background(LightThemeTokens.colors.background),
             ) {
-                val route = snapshot.route
+                val route = navigation.route
                 if (route is RouteState.Navigating) {
                     DirectionsTopBar(
                         leftButton = LightBarButton.LightIcon(
@@ -230,7 +229,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        MapCanvas(snapshot)
+                        MapCanvas(projection)
                     }
                     val summary = route.summary?.let { formatDirectionsSummary(it, usesImperialUnits()) }
                         ?: route.profile.tag
@@ -240,7 +239,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                                 icon = LightIcons.CROSSHAIR,
                                 onClick = { locate() },
                                 contentDescription = "My location",
-                                enabled = snapshot.backendReady,
+                                enabled = projection.backendReady,
                             ),
                             LightBarButton.Text(text = summary, onClick = null),
                             LightBarButton.LightIcon(
@@ -254,9 +253,9 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                 }
 
                 val planning = route as? RouteState.Planning
-                val selected = snapshot.selectedPlace
+                val selected = navigation.selectedPlace
                 val favoriteTarget = planning?.destination ?: selected
-                val favorite = favoriteTarget?.let { target -> snapshot.favorites.any { it.samePlaceAs(target) } } == true
+                val favorite = favoriteTarget?.let { target -> places.favorites.any { it.samePlaceAs(target) } } == true
                 DirectionsTopBar(
                     leftButton = LightBarButton.LightIcon(
                         icon = LightIcons.BACK,
@@ -289,11 +288,11 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    MapCanvas(snapshot)
-                    val notice = snapshot.notice
-                    if (!notice.isNullOrBlank()) {
+                    MapCanvas(projection)
+                    val noticeText = notice
+                    if (!noticeText.isNullOrBlank()) {
                         LightText(
-                            text = notice,
+                            text = noticeText,
                             variant = LightTextVariant.Detail,
                             lighten = true,
                             align = TextAlign.Center,
@@ -414,12 +413,12 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                                 icon = LightIcons.CROSSHAIR,
                                 onClick = { locate() },
                                 contentDescription = "My location",
-                                enabled = snapshot.backendReady,
+                                enabled = projection.backendReady,
                             ),
                             LightBarButton.Text(
                                 text = "Search",
                                 onClick = { openSearch() },
-                                enabled = snapshot.backendReady,
+                                enabled = projection.backendReady,
                             ),
                             LightBarButton.LightIcon(
                                 icon = LightIcons.LIST,
@@ -431,57 +430,5 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MapInfoBand(title: String, details: List<String>) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.35f.verticalGridUnitsAsDp()),
-    ) {
-        LightText(
-            text = title,
-            variant = LightTextVariant.Copy,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        details.filter { it.isNotBlank() }.forEachIndexed { index, line ->
-            LightText(
-                text = line,
-                variant = LightTextVariant.Copy,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = (if (index == 0) 0.08f else 0.04f).verticalGridUnitsAsDp()),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.MapCanvas(snapshot: MapsSnapshot) {
-    if (snapshot.backendReady && !snapshot.carProjectionActive) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { viewContext ->
-                // Organic Maps keeps one MapView for the process. Compose may
-                // create a new AndroidViewHolder before the old MapScreen is
-                // disposed; acquire the shared MapView and let the container
-                // host it.
-                mapHostContainer(viewContext, OrganicMapHostHolder.acquire(viewContext))
-            },
-        )
-    } else {
-        val error = snapshot.backendError
-        LightText(
-            text = error ?: "Loading maps…",
-            variant = LightTextVariant.Paragraph,
-            lighten = error == null,
-            align = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 2f.gridUnitsAsDp()),
-        )
     }
 }

@@ -229,6 +229,70 @@ data class MapsSnapshot(
         }
 }
 
+/** Fast-changing device location and vehicle data, kept apart from route UI state. */
+data class LocationSnapshot(
+    val position: LatLon? = null,
+    val active: Boolean = false,
+    val speedMps: Float = 0f,
+    val speedLimitMps: Float = -1f,
+)
+
+/** Coarse location state for screens that only show whether a fix is available. */
+data class LocationStatus(
+    val hasPosition: Boolean = false,
+    val active: Boolean = false,
+)
+
+/** Route, destination selection and initial map framing. */
+data class NavigationSnapshot(
+    val route: RouteState = RouteState.None,
+    val selectedPlace: LightPlace? = null,
+    val initialViewApplied: Boolean = false,
+) {
+    val isNavigating: Boolean get() = route is RouteState.Navigating
+    val isPlanning: Boolean get() = route is RouteState.Planning
+}
+
+/** Saved and recent places. */
+data class PlacesSnapshot(
+    val recents: List<LightPlace> = emptyList(),
+    val favorites: List<LightPlace> = emptyList(),
+)
+
+/** Map engine readiness and projected-car surface ownership. */
+data class ProjectionSnapshot(
+    val backendReady: Boolean = false,
+    val backendError: String? = null,
+    val rendererReady: Boolean = false,
+    val componentReady: Boolean = false,
+    val carProjectionActive: Boolean = false,
+)
+
+/** User preferences that change rarely and are shared by settings pages. */
+data class SettingsSnapshot(
+    val mapTone: MapTone = MapTone.Dark,
+    val voiceGuidanceEnabled: Boolean = true,
+    val travelProfile: RouteProfile = RouteProfile.Car,
+)
+
+internal fun MapsSnapshot.toLocationSnapshot(): LocationSnapshot =
+    LocationSnapshot(myPosition, locationActive, speedMps, speedLimitMps)
+
+internal fun MapsSnapshot.toLocationStatus(): LocationStatus =
+    LocationStatus(hasPosition = myPosition != null, active = locationActive)
+
+internal fun MapsSnapshot.toNavigationSnapshot(): NavigationSnapshot =
+    NavigationSnapshot(route, selectedPlace, initialViewApplied)
+
+internal fun MapsSnapshot.toPlacesSnapshot(): PlacesSnapshot =
+    PlacesSnapshot(recents, favorites)
+
+internal fun MapsSnapshot.toProjectionSnapshot(): ProjectionSnapshot =
+    ProjectionSnapshot(backendReady, backendError, rendererReady, componentReady, carProjectionActive)
+
+internal fun MapsSnapshot.toSettingsSnapshot(): SettingsSnapshot =
+    SettingsSnapshot(mapTone, voiceGuidanceEnabled, travelProfile)
+
 /** Latest rendered map frame for Light Car's projected screen (JPEG). */
 data class CarMapFrame(
     val revision: Int,
