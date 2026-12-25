@@ -44,10 +44,6 @@ import app.organicmaps.sdk.util.Config
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,14 +58,14 @@ object OrganicMapsBackend {
     private const val TAG = "LightMaps"
     private const val PREFS = "light_maps"
     private const val KEY_RECENTS = "recents"
+    private const val KEY_FAVORITES = "favorites"
     private const val KEY_VOICE_GUIDANCE = "voice_guidance"
     private const val MAX_RECENTS = 8
+    private const val MAX_FAVORITES = 20
     private const val PROBE_STEP_MS = 1L
     private const val PROBE_STEP_DELAY_MS = 0L
     private const val PROBE_RESET_DELAY_MS = 80L
-    private const val PROBE_CURVATURE_DEG = 5.0
-    private const val PROBE_WINDOW_METERS = 100.0
-    private const val PROBE_WINDOW_TURN_DEG = 10.0
+    private const val MAX_PROBE_CACHE_ENTRIES = 8
     private const val SEARCH_VIEWPORT_ZOOM = 12
     private const val CAR_PULSE_DEGREES = 0.00003
 
@@ -77,6 +73,7 @@ object OrganicMapsBackend {
     val state: StateFlow<MapsSnapshot> = _state.asStateFlow()
 
     private val _recentPlaces = mutableListOf<LightPlace>()
+    private val _favoritePlaces = mutableListOf<LightPlace>()
     private var context: Context? = null
     private var prefs: SharedPreferences? = null
     private var organicMaps: OrganicMaps? = null
@@ -115,7 +112,7 @@ object OrganicMapsBackend {
     private var nativeProbeActive = false
     private var probeGeneration = -1
     private var probeProfile = RouteProfile.Car
-    private var probePoints: List<JunctionInfo> = emptyList()
+    private var probePoints: List<RoutePoint> = emptyList()
     private var probeCumulative: DoubleArray = DoubleArray(0)
     private var probeIndices: IntArray = IntArray(0)
     private var probeIndex = 0
@@ -125,8 +122,19 @@ object OrganicMapsBackend {
     private var probeCurrentSignature = ""
     private var probeLegStartMeters = 0.0
     private var probeBaseTime = 0L
+    private var probeStartedAtMs = 0L
     private var probeLastInfo: RoutingInfo? = null
     private var probeLastInfoCum = 0.0
+    private var pendingProbePoints: List<RoutePoint> = emptyList()
+    private var pendingProbeCacheKey: ProbeCacheKey? = null
+    private val probeCache = HashMap<ProbeCacheKey, List<RouteInstruction>>()
+
+    private data class ProbeCacheKey(
+        val profile: RouteProfile,
+        val destination: String,
+        val pointCount: Int,
+        val geometryHash: Long,
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
     private val processLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
@@ -147,13 +155,17 @@ object OrganicMapsBackend {
         override fun updateMenu() = Unit
 
         override fun updateBuildProgress(progress: Int, router: Router) {
+            // The probe and its internal rebuild are not user-visible planning
+            // work. Once the route itself is built, keep the displayed result
+            // at 100% instead of restarting the percentage from zero.
+            if (nativeProbeActive || probedRouteGeneration == routeGeneration) return
             _state.update { snapshot ->
                 val route = snapshot.route
                 if (route is RouteState.Planning) {
                     snapshot.copy(
                         route = route.copy(
                             phase = if (route.phase == PlanningPhase.Ready) route.phase else PlanningPhase.Building,
-                            progress = progress.coerceIn(0, 100),
+                            progress = if (route.phase == PlanningPhase.Ready) 100 else progress.coerceIn(0, 100),
                             message = "",
                         ),
                     )
@@ -174,6 +186,25 @@ object OrganicMapsBackend {
                 return
             }
             if (probedRouteGeneration != token) {
+                val points = readProbePoints()
+                val key = probeCacheKey(route.profile, route.destination.title, points)
+                val cached = probeCache[key]
+                if (cached != null) {
+                    // Re-planning the same route (for example switching the
+                    // profile back): its steps are already known, so skip the
+                    // simulated walk and its follow-up rebuild entirely.
+                    Log.d(TAG, "Route steps cache hit (${cached.size} steps)")
+                    pendingProbeCacheKey = null
+                    probedRouteSteps = cached
+                    probedRouteGeneration = token
+                    publishBuiltRoute(token)
+                    return
+                }
+                pendingProbePoints = points
+                pendingProbeCacheKey = key
+                // The route itself is built; keep showing 100% while the hidden
+                // probe collects the turn list instead of flashing back to 0%.
+                markPlanningProgressComplete()
                 // Keep the loading state while a hidden walk along the route
                 // collects the complete turn list from the native router.
                 mainHandler.post { startNativeStepProbe(token) }
@@ -360,9 +391,11 @@ object OrganicMapsBackend {
         }
         voiceGuidanceEnabled = prefs?.getBoolean(KEY_VOICE_GUIDANCE, true) ?: true
         loadRecents()
+        loadFavorites()
         _state.update {
             it.copy(
                 recents = _recentPlaces.toList(),
+                favorites = _favoritePlaces.toList(),
                 voiceGuidanceEnabled = voiceGuidanceEnabled,
             )
         }
@@ -558,27 +591,26 @@ object OrganicMapsBackend {
     fun onMapScreenShown() {
         deviceMapVisible = true
         mainHandler.removeCallbacks(startCarProjectorRunnable)
-        val hadCarProjector = carProjector != null
         stopCarProjectorNow()
-        // The car renderer uses Organic Maps' vehicle style; restore the phone
-        // tone only if the off-screen projector was actually active.
-        if (hadCarProjector) {
-            if (Map.isEngineCreated()) applyMapStyle(styleFor(_state.value.mapTone))
-        }
     }
 
     /** The phone map page is hidden; resume projected frames if the car asked. */
     fun onMapScreenHidden() {
         deviceMapVisible = false
         if (carProjectionWanted) {
-            // Let the phone MapView finish detaching its surface first.
+            // Let the phone MapView finish detaching and the home MapView settle
+            // before the car surface switches the shared engine over.
             mainHandler.removeCallbacks(startCarProjectorRunnable)
-            mainHandler.postDelayed(startCarProjectorRunnable, 400L)
+            mainHandler.postDelayed(startCarProjectorRunnable, 1_200L)
         }
     }
 
     private fun ensureCarProjector() {
-        if (!carProjectionWanted || deviceMapVisible || !_state.value.backendReady) return
+        if (!carProjectionWanted || !_state.value.backendReady) return
+        // A backgrounded app has no phone map on screen; a missed hide callback
+        // must not block the car projection for the rest of the session.
+        if (!uiVisible) deviceMapVisible = false
+        if (deviceMapVisible) return
         if (organicMaps == null) return
         val existing = carProjector
         if (existing != null) {
@@ -587,7 +619,13 @@ object OrganicMapsBackend {
             return
         }
         val appContext = context ?: return
+        // Keep the phone MapView attached until the car surface has produced
+        // its first frame: the engine switches surfaces cleanly only while the
+        // previous window is still alive, and detaching it first leaves the
+        // next surface unable to allocate. The phone MapView is hidden a
+        // moment later by onCarProjectorFramePublished().
         prepareCarMapStyle()
+        Map.setCarProjectionActive(true)
         val projector = CarMapProjector(
             context = appContext,
             onFrame = { jpeg -> publishCarMapFrame(jpeg) },
@@ -605,6 +643,15 @@ object OrganicMapsBackend {
         resumeLocationIfPossible()
     }
 
+    /** First frame from the off-screen projector: phone map views now yield the surface. */
+    fun onCarProjectorFramePublished() {
+        if (carProjector == null) return
+        OrganicMapHostHolder.detachForProjection()
+        if (!_state.value.carProjectionActive) {
+            _state.update { it.copy(carProjectionActive = true) }
+        }
+    }
+
     private fun stopCarProjectorNow() {
         mainHandler.removeCallbacks(startCarProjectorRunnable)
         val projector = carProjector
@@ -612,7 +659,16 @@ object OrganicMapsBackend {
         lastCarPulseLat = Double.NaN
         lastCarPulseLon = Double.NaN
         projector?.stop()
+        Map.setCarProjectionActive(false)
         clearCarMapFrame()
+        if (_state.value.carProjectionActive) {
+            _state.update { it.copy(carProjectionActive = false) }
+        }
+        // The car renderer uses Organic Maps' vehicle style; hand the engine
+        // back to the phone tone once the projector releases it.
+        if (projector != null && Map.isEngineCreated()) {
+            applyMapStyle(styleFor(_state.value.mapTone))
+        }
         if (!_state.value.isNavigating && !uiVisible) {
             runCatching { organicMaps?.locationHelper?.stop() }
             _state.update { it.copy(locationActive = false, speedMps = 0f) }
@@ -784,6 +840,7 @@ object OrganicMapsBackend {
             _state.update { it.copy(locationActive = false, speedMps = 0f) }
         }
         updateBackgroundService()
+        if (carProjectionWanted) ensureCarProjector()
     }
 
     /** The Maps UI came back to the foreground. */
@@ -1092,6 +1149,21 @@ object OrganicMapsBackend {
         _state.update { it.copy(recents = emptyList()) }
     }
 
+    /** Pins [place] at the top of Favorites, or removes it if it is already saved. */
+    fun toggleFavorite(place: LightPlace) {
+        if (place.title.isBlank() && place.address.isBlank() && !place.hasCoordinates) return
+        val normalized = place.copy(id = place.id.ifBlank { placeId(place.lat, place.lon) })
+        val existing = _favoritePlaces.indexOfFirst { it.samePlaceAs(normalized) }
+        if (existing >= 0) {
+            _favoritePlaces.removeAt(existing)
+        } else {
+            _favoritePlaces.add(0, normalized)
+            while (_favoritePlaces.size > MAX_FAVORITES) _favoritePlaces.removeAt(_favoritePlaces.lastIndex)
+        }
+        persistFavorites()
+        _state.update { it.copy(favorites = _favoritePlaces.toList()) }
+    }
+
     private fun rememberPlace(place: LightPlace) {
         _recentPlaces.removeAll { it.samePlaceAs(place) }
         _recentPlaces.add(0, place.copy(id = place.id.ifBlank { placeId(place.lat, place.lon) }))
@@ -1102,39 +1174,53 @@ object OrganicMapsBackend {
 
     private fun loadRecents() {
         _recentPlaces.clear()
-        val raw = prefs?.getString(KEY_RECENTS, null) ?: return
-        raw.lineSequence().forEach { line ->
-            val fields = line.split("|").map { encoded ->
-                runCatching { String(Base64.decode(encoded, Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull()
-            }
-            if (fields.size >= 6 && fields.all { it != null }) {
-                val lat = fields[3]!!.toDoubleOrNull() ?: return@forEach
-                val lon = fields[4]!!.toDoubleOrNull() ?: return@forEach
-                _recentPlaces.add(
-                    LightPlace(
-                        id = fields[5]!!,
-                        title = fields[0]!!,
-                        subtitle = fields[1]!!,
-                        address = fields[2]!!,
-                        lat = lat,
-                        lon = lon,
-                    ),
-                )
-            }
-        }
-        if (_recentPlaces.size > MAX_RECENTS) {
-            while (_recentPlaces.size > MAX_RECENTS) _recentPlaces.removeAt(_recentPlaces.lastIndex)
-        }
+        _recentPlaces.addAll(decodePlaces(prefs?.getString(KEY_RECENTS, null), MAX_RECENTS))
+    }
+
+    private fun loadFavorites() {
+        _favoritePlaces.clear()
+        _favoritePlaces.addAll(decodePlaces(prefs?.getString(KEY_FAVORITES, null), MAX_FAVORITES))
     }
 
     private fun persistRecents() {
-        val encoded = _recentPlaces.joinToString("\n") { place ->
+        prefs?.edit()?.putString(KEY_RECENTS, encodePlaces(_recentPlaces))?.apply()
+    }
+
+    private fun persistFavorites() {
+        prefs?.edit()?.putString(KEY_FAVORITES, encodePlaces(_favoritePlaces))?.apply()
+    }
+
+    private fun encodePlaces(places: List<LightPlace>): String =
+        places.joinToString("\n") { place ->
             listOf(place.title, place.subtitle, place.address, place.lat.toString(), place.lon.toString(), place.id)
                 .joinToString("|") { value ->
                     Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
                 }
         }
-        prefs?.edit()?.putString(KEY_RECENTS, encoded)?.apply()
+
+    private fun decodePlaces(raw: String?, limit: Int): List<LightPlace> {
+        if (raw.isNullOrBlank() || limit <= 0) return emptyList()
+        val places = ArrayList<LightPlace>()
+        for (line in raw.lineSequence()) {
+            if (places.size >= limit) break
+            if (line.isBlank()) continue
+            val fields = line.split("|").map { encoded ->
+                runCatching { String(Base64.decode(encoded, Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull()
+            }
+            if (fields.size >= 6 && fields.all { it != null }) {
+                val lat = fields[3]!!.toDoubleOrNull() ?: continue
+                val lon = fields[4]!!.toDoubleOrNull() ?: continue
+                places += LightPlace(
+                    id = fields[5]!!,
+                    title = fields[0]!!,
+                    subtitle = fields[1]!!,
+                    address = fields[2]!!,
+                    lat = lat,
+                    lon = lon,
+                )
+            }
+        }
+        return places
     }
 
     // ------------------------------------------------------------------ route
@@ -1173,17 +1259,51 @@ object OrganicMapsBackend {
         prepareRoute(destination, profile, autoStart)
     }
 
+    /**
+     * Drops the bookkeeping for the current probe attempt. Callers that are
+     * interrupting a probe keep [nativeProbeActive] set while talking to the
+     * controller so its transient NAVIGATION cancel callback is ignored.
+     */
+    private fun invalidateProbeState() {
+        probeGeneration = -1
+        probePoints = emptyList()
+        probeCumulative = DoubleArray(0)
+        probeIndices = IntArray(0)
+        probeSteps = mutableListOf()
+        pendingProbePoints = emptyList()
+        pendingProbeCacheKey = null
+    }
+
+    /** Feeds the user's real fix back into the native pipeline after simulated probe points. */
+    private fun restoreRealPositionAfterProbe() {
+        val realPosition = _state.value.myPosition ?: return
+        val restoreTime = maxOf(
+            System.currentTimeMillis(),
+            probeBaseTime + (probeIndex - 1).coerceAtLeast(0).toLong() * PROBE_STEP_MS,
+        ) + 1L
+        runCatching {
+            LocationState.nativeLocationUpdatedForSimulation(
+                restoreTime,
+                realPosition.lat,
+                realPosition.lon,
+                5.0f,
+                0.0,
+                -1f,
+                0f,
+                0f,
+            )
+        }
+    }
+
     private fun prepareRoute(destination: LightPlace, profile: RouteProfile, autoStart: Boolean) {
         val position = _state.value.myPosition ?: return
+        val interruptedProbe = nativeProbeActive
         currentRouteProfile = profile
         pendingAutoStart = autoStart && profile != RouteProfile.Transit
         routeGeneration += 1
         probedRouteGeneration = -1
         probedRouteSteps = emptyList()
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeIndices = IntArray(0)
-        probeSteps = mutableListOf()
+        invalidateProbeState()
         val start = MapObject.createMapObject(
             MapObject.MY_POSITION,
             "My location",
@@ -1212,9 +1332,18 @@ object OrganicMapsBackend {
                 notice = null,
             )
         }
-        runCatching {
+        val prepared = runCatching {
             RoutingController.get().prepare(start, end, routerFor(profile))
-        }.onFailure { error ->
+        }
+        if (interruptedProbe) {
+            // prepare() cancelled the probe's temporary navigation while the
+            // flag above was still set, so its cancel callback was ignored.
+            // Release the probe and put the real fix back for the new route.
+            nativeProbeActive = false
+            restoreRealPositionAfterProbe()
+            resumeLocationAfterProbe()
+        }
+        prepared.onFailure { error ->
             Log.e(TAG, "Could not prepare route", error)
             pendingAutoStart = false
             _state.update { snapshot ->
@@ -1234,21 +1363,38 @@ object OrganicMapsBackend {
     private fun cancelPlanning() {
         pendingRoute = null
         pendingAutoStart = false
+        if (!nativeProbeActive) {
+            runCatching { RoutingController.get().cancel() }
+            return
+        }
+        routeGeneration += 1
+        probedRouteGeneration = -1
+        probedRouteSteps = emptyList()
+        invalidateProbeState()
+        // Keep nativeProbeActive set through cancel() so the probe's temporary
+        // NAVIGATION session does not report a user-visible cancellation.
         runCatching { RoutingController.get().cancel() }
+        nativeProbeActive = false
+        restoreRealPositionAfterProbe()
+        resumeLocationAfterProbe()
     }
 
     fun clearRoute() {
         pendingRoute = null
         pendingAutoStart = false
         routeGeneration += 1
+        val wasProbing = nativeProbeActive
         probedRouteGeneration = -1
         probedRouteSteps = emptyList()
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeIndices = IntArray(0)
-        probeSteps = mutableListOf()
-        nativeProbeActive = false
+        invalidateProbeState()
         runCatching { RoutingController.get().cancel() }
+        if (wasProbing) {
+            nativeProbeActive = false
+            restoreRealPositionAfterProbe()
+            resumeLocationAfterProbe()
+        } else {
+            nativeProbeActive = false
+        }
         stopVoiceGuidance()
         _state.update {
             it.copy(
@@ -1274,13 +1420,16 @@ object OrganicMapsBackend {
         val route = _state.value.route as? RouteState.Planning ?: return
         if (route.profile == profile) return
         currentRouteProfile = profile
+        if (nativeProbeActive) {
+            // The controller is temporarily navigating for the probe; a new
+            // prepare() cleanly cancels it and builds the new profile's route.
+            prepareRoute(route.destination, profile, autoStart = pendingAutoStart)
+            return
+        }
         routeGeneration += 1
         probedRouteGeneration = -1
         probedRouteSteps = emptyList()
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeIndices = IntArray(0)
-        probeSteps = mutableListOf()
+        invalidateProbeState()
         _state.update {
             it.copy(
                 route = route.copy(
@@ -1359,6 +1508,15 @@ object OrganicMapsBackend {
         }
     }
 
+    private fun markPlanningProgressComplete() {
+        _state.update { snapshot ->
+            val route = snapshot.route
+            if (route is RouteState.Planning && route.phase != PlanningPhase.Ready) {
+                snapshot.copy(route = route.copy(phase = PlanningPhase.Building, progress = 100))
+            } else snapshot
+        }
+    }
+
     private fun publishBuiltRoute(token: Int) {
         if (token != routeGeneration) return
         val route = _state.value.route as? RouteState.Planning ?: return
@@ -1409,13 +1567,10 @@ object OrganicMapsBackend {
     private fun startNativeStepProbe(token: Int) {
         if (token != routeGeneration || probedRouteGeneration == token) return
         val route = _state.value.route as? RouteState.Planning ?: return
-        if (!Map.isEngineCreated()) {
-            completeProbeWithoutSteps(token)
-            return
-        }
-        val raw = runCatching { Framework.nativeGetRouteJunctionPoints(1_000_000_000.0) }.getOrNull()
-        val points = dedupeJunctions(raw)
-        if (points.size < 2) {
+        val points = pendingProbePoints.ifEmpty { readProbePoints() }
+        pendingProbePoints = emptyList()
+        if (!Map.isEngineCreated() || points.size < 2) {
+            pendingProbeCacheKey = null
             completeProbeWithoutSteps(token)
             return
         }
@@ -1431,6 +1586,7 @@ object OrganicMapsBackend {
         } else null
         if (!started || initial == null) {
             nativeProbeActive = false
+            pendingProbeCacheKey = null
             runCatching { controller.resetToPlanningStateIfNavigating() }
             resumeLocationAfterProbe()
             completeProbeWithoutSteps(token)
@@ -1439,8 +1595,9 @@ object OrganicMapsBackend {
         probeGeneration = token
         probeProfile = route.profile
         probePoints = points
-        probeCumulative = cumulativeDistances(points)
-        probeIndices = selectProbeIndices(points, probeCumulative)
+        probeCumulative = RouteProbeSampler.cumulativeDistances(points)
+        probeIndices = RouteProbeSampler.selectProbeIndices(points, probeCumulative)
+        probeStartedAtMs = System.currentTimeMillis()
         Log.d(TAG, "Native step probe: ${probeIndices.size}/${points.size} samples")
         probeIndex = 0
         probeSteps = mutableListOf()
@@ -1525,7 +1682,7 @@ object OrganicMapsBackend {
         val originalIndex = indices[cursor]
         val point = points[originalIndex]
         val bearing = if (originalIndex < points.lastIndex) {
-            bearingDegrees(point, points[originalIndex + 1])
+            RouteProbeSampler.bearingDegrees(point, points[originalIndex + 1])
         } else {
             0f
         }
@@ -1540,8 +1697,8 @@ object OrganicMapsBackend {
         val injected = runCatching {
             LocationState.nativeLocationUpdatedForSimulation(
                 probeBaseTime + cursor * PROBE_STEP_MS,
-                point.mLat,
-                point.mLon,
+                point.lat,
+                point.lon,
                 2.0f,
                 0.0,
                 -1f,
@@ -1558,51 +1715,26 @@ object OrganicMapsBackend {
         mainHandler.postDelayed({ probeStep(token) }, PROBE_STEP_DELAY_MS)
     }
 
-    /**
-     * Keeps every sharp or sustained bend (plus a small neighbourhood) and
-     * drops long straight stretches. A route that is straight for miles does
-     * not need a simulated position every few dozen metres just to read the
-     * handful of turns the native router produced.
-     */
-    private fun selectProbeIndices(points: List<JunctionInfo>, cumulative: DoubleArray): IntArray {
-        val n = points.size
-        if (n <= 4) return IntArray(n) { it }
-        val selected = BooleanArray(n)
-        selected[0] = true
-        selected[n - 1] = true
-        for (i in 1 until minOf(4, n - 1)) selected[i] = true
-        for (i in maxOf(0, n - 6) until n) selected[i] = true
-        for (i in 1 until n - 1) {
-            val local = signedAngleDelta(
-                bearingDegrees(points[i - 1], points[i]),
-                bearingDegrees(points[i], points[i + 1]),
-            )
-            var hit = kotlin.math.abs(local) >= PROBE_CURVATURE_DEG
-            if (!hit) {
-                var before = i - 1
-                while (before > 0 && cumulative[i] - cumulative[before] < PROBE_WINDOW_METERS) before--
-                var after = i + 1
-                while (after < n - 1 && cumulative[after] - cumulative[i] < PROBE_WINDOW_METERS) after++
-                if (before < i && after > i) {
-                    val windowAngle = signedAngleDelta(
-                        bearingDegrees(points[before], points[i]),
-                        bearingDegrees(points[i], points[after]),
-                    )
-                    if (kotlin.math.abs(windowAngle) >= PROBE_WINDOW_TURN_DEG) hit = true
-                }
-            }
-            if (hit) {
-                for (x in maxOf(0, i - 1)..minOf(n - 1, i + 2)) selected[x] = true
-            }
-        }
-        return selected.indices.filter { selected[it] }.toIntArray()
+    /** Reads the deduplicated route geometry used to plan probe samples. */
+    private fun readProbePoints(): List<RoutePoint> {
+        if (!Map.isEngineCreated()) return emptyList()
+        val raw = runCatching { Framework.nativeGetRouteJunctionPoints(1_000_000_000.0) }.getOrNull()
+        return dedupeJunctions(raw)
     }
 
-    private fun signedAngleDelta(from: Float, to: Float): Float {
-        var delta = to - from
-        while (delta > 180f) delta -= 360f
-        while (delta < -180f) delta += 360f
-        return delta
+    private fun probeCacheKey(profile: RouteProfile, destination: String, points: List<RoutePoint>): ProbeCacheKey {
+        var hash = 1_125_899_906_842_597L
+        for (point in points) {
+            hash = 31L * hash + point.lat.toRawBits()
+            hash = 31L * hash + point.lon.toRawBits()
+        }
+        return ProbeCacheKey(profile, destination, points.size, hash)
+    }
+
+    private fun cacheProbedSteps(key: ProbeCacheKey?, steps: List<RouteInstruction>) {
+        if (key == null || steps.isEmpty()) return
+        if (probeCache.size >= MAX_PROBE_CACHE_ENTRIES) probeCache.clear()
+        probeCache[key] = steps
     }
 
     private fun pauseLocationForProbe() {
@@ -1622,14 +1754,17 @@ object OrganicMapsBackend {
         }
         probeGeneration = -1
         probePoints = emptyList()
+        probeCumulative = DoubleArray(0)
         probeIndices = IntArray(0)
         if (token != routeGeneration) {
+            pendingProbeCacheKey = null
             nativeProbeActive = false
             resumeLocationAfterProbe()
             return
         }
         val route = _state.value.route as? RouteState.Planning
         if (route == null) {
+            pendingProbeCacheKey = null
             nativeProbeActive = false
             runCatching { RoutingController.get().cancel() }
             resumeLocationAfterProbe()
@@ -1646,6 +1781,9 @@ object OrganicMapsBackend {
         }
         probedRouteSteps = capturedSteps
         probedRouteGeneration = token
+        cacheProbedSteps(pendingProbeCacheKey, capturedSteps)
+        pendingProbeCacheKey = null
+        Log.d(TAG, "Native step probe finished in ${System.currentTimeMillis() - probeStartedAtMs}ms (${capturedSteps.size} steps)")
         val realPosition = _state.value.myPosition
         if (realPosition != null) {
             runCatching {
@@ -1666,8 +1804,12 @@ object OrganicMapsBackend {
         // "My location" start marker matches the user's real position again.
         mainHandler.postDelayed({
             if (token != routeGeneration) {
-                nativeProbeActive = false
-                resumeLocationAfterProbe()
+                // A newer route may already be probing; only release this
+                // probe's own state and never restart GPS under a new probe.
+                if (probeGeneration == -1 && nativeProbeActive) {
+                    nativeProbeActive = false
+                    resumeLocationAfterProbe()
+                }
                 return@postDelayed
             }
             val reset = runCatching {
@@ -1687,6 +1829,9 @@ object OrganicMapsBackend {
         if (token != routeGeneration) return
         probeGeneration = -1
         probePoints = emptyList()
+        probeCumulative = DoubleArray(0)
+        probeIndices = IntArray(0)
+        pendingProbeCacheKey = null
         nativeProbeActive = false
         probedRouteGeneration = token
         probedRouteSteps = emptyList()
@@ -1696,48 +1841,16 @@ object OrganicMapsBackend {
         resumeLocationAfterProbe()
     }
 
-    private fun dedupeJunctions(raw: Array<JunctionInfo>?): List<JunctionInfo> {
+    private fun dedupeJunctions(raw: Array<JunctionInfo>?): List<RoutePoint> {
         if (raw == null) return emptyList()
-        val result = ArrayList<JunctionInfo>(raw.size)
+        val result = ArrayList<RoutePoint>(raw.size)
         for (point in raw) {
             val last = result.lastOrNull()
-            if (last == null || last.mLat != point.mLat || last.mLon != point.mLon) {
-                result += point
+            if (last == null || last.lat != point.mLat || last.lon != point.mLon) {
+                result += RoutePoint(point.mLat, point.mLon)
             }
         }
         return result
-    }
-
-    private fun cumulativeDistances(points: List<JunctionInfo>): DoubleArray {
-        val cumulative = DoubleArray(points.size)
-        for (i in 1 until points.size) {
-            cumulative[i] = cumulative[i - 1] + haversineMeters(
-                points[i - 1].mLat,
-                points[i - 1].mLon,
-                points[i].mLat,
-                points[i].mLon,
-            )
-        }
-        return cumulative
-    }
-
-    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6_371_000.0
-        val phi1 = Math.toRadians(lat1)
-        val phi2 = Math.toRadians(lat2)
-        val dPhi = Math.toRadians(lat2 - lat1)
-        val dLambda = Math.toRadians(lon2 - lon1)
-        val a = sin(dPhi / 2) * sin(dPhi / 2) + cos(phi1) * cos(phi2) * sin(dLambda / 2) * sin(dLambda / 2)
-        return 2 * r * atan2(sqrt(a), sqrt(1 - a))
-    }
-
-    private fun bearingDegrees(from: JunctionInfo, to: JunctionInfo): Float {
-        val lat1 = Math.toRadians(from.mLat)
-        val lat2 = Math.toRadians(to.mLat)
-        val dLon = Math.toRadians(to.mLon - from.mLon)
-        val y = sin(dLon) * cos(lat2)
-        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
     }
 
     private fun instructionSignature(info: RoutingInfo, title: String): String =

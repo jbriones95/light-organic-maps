@@ -210,6 +210,10 @@ data class MapsSnapshot(
     /** Current GPS speed and road speed limit (m/s, limit < 0 when unknown). */
     val speedMps: Float = 0f,
     val speedLimitMps: Float = -1f,
+    /** The off-screen car projector owns the map surface; phone map views must stay detached. */
+    val carProjectionActive: Boolean = false,
+    /** Saved places pinned at the top of the Recents list. */
+    val favorites: List<LightPlace> = emptyList(),
 ) {
     val isNavigating: Boolean get() = route is RouteState.Navigating
     val isPlanning: Boolean get() = route is RouteState.Planning

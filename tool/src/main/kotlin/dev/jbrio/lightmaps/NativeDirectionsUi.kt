@@ -3,6 +3,7 @@ package dev.jbrio.lightmaps
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -318,10 +319,43 @@ internal fun DirectionsListRow(
     details: List<String> = emptyList(),
     trailing: String = "",
     trailingIcon: LightIconConfiguration? = null,
+    trailingDescription: String = "",
+    onTrailingClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     titleVariant: LightTextVariant = LightTextVariant.Copy,
 ) {
     val shownDetails = details.filter { it.isNotBlank() }
+    if (trailingIcon != null && onTrailingClick != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 0.75f.verticalGridUnitsAsDp()),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .let { base -> if (onClick != null) base.lightClickable(onClick = onClick) else base },
+                verticalAlignment = Alignment.Top,
+            ) {
+                DirectionsRowText(title, shownDetails, trailing, titleVariant, Modifier.weight(1f))
+            }
+            Box(
+                modifier = Modifier
+                    .padding(start = 0.4f.gridUnitsAsDp())
+                    .size(1.9f.gridUnitsAsDp())
+                    .lightClickable(onClick = onTrailingClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                LightIcon(
+                    icon = trailingIcon,
+                    size = 1.5f,
+                    contentDescription = trailingDescription.ifBlank { null },
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -329,43 +363,54 @@ internal fun DirectionsListRow(
             .padding(vertical = 0.75f.verticalGridUnitsAsDp()),
         verticalAlignment = Alignment.Top,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            LightText(
-                text = title,
-                variant = titleVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            shownDetails.forEachIndexed { index, line ->
-                LightText(
-                    text = line,
-                    variant = LightTextVariant.Detail,
-                    lighten = true,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(
-                        top = (if (index == 0) 0.08f else 0.04f).verticalGridUnitsAsDp(),
-                    ),
-                )
-            }
-        }
-        if (trailing.isNotBlank()) {
-            LightText(
-                text = trailing,
-                variant = LightTextVariant.Detail,
-                lighten = true,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 0.7f.gridUnitsAsDp(), top = 0.16f.verticalGridUnitsAsDp()),
-            )
-        }
+        DirectionsRowText(title, shownDetails, trailing, titleVariant, Modifier.weight(1f))
         if (trailingIcon != null) {
             LightIcon(
                 icon = trailingIcon,
                 size = 1.5f,
-                contentDescription = null,
+                contentDescription = trailingDescription.ifBlank { null },
                 modifier = Modifier.padding(start = 0.5f.gridUnitsAsDp(), top = 0.12f.verticalGridUnitsAsDp()),
             )
         }
+    }
+}
+
+@Composable
+private fun RowScope.DirectionsRowText(
+    title: String,
+    shownDetails: List<String>,
+    trailing: String,
+    titleVariant: LightTextVariant,
+    modifier: Modifier,
+) {
+    Column(modifier = modifier) {
+        LightText(
+            text = title,
+            variant = titleVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        shownDetails.forEachIndexed { index, line ->
+            LightText(
+                text = line,
+                variant = LightTextVariant.Detail,
+                lighten = true,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(
+                    top = (if (index == 0) 0.08f else 0.04f).verticalGridUnitsAsDp(),
+                ),
+            )
+        }
+    }
+    if (trailing.isNotBlank()) {
+        LightText(
+            text = trailing,
+            variant = LightTextVariant.Detail,
+            lighten = true,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 0.7f.gridUnitsAsDp(), top = 0.16f.verticalGridUnitsAsDp()),
+        )
     }
 }
 

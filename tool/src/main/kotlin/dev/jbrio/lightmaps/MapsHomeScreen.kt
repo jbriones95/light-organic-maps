@@ -337,7 +337,7 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
                 // routes or follow GPS. Keep one shared MapView warm behind the
                 // text form and grow it into the map area for the inline map
                 // page; resizing keeps its surface alive so it opens instantly.
-                if (snapshot.backendReady) {
+                if (snapshot.backendReady && !snapshot.carProjectionActive) {
                     val area = mapArea
                     val showInlineMap = inlineMap && area.width > 0f && area.height > 0f
                     val mapModifier = if (showInlineMap) {
@@ -936,10 +936,14 @@ class SearchResultsScreen(sealedActivity: SealedLightActivity) : SimpleLightScre
                     ) {
                         Spacer(Modifier.height(0.2f.verticalGridUnitsAsDp()))
                         hits.forEach { hit ->
+                            val favorite = snapshot.favorites.any { it.samePlaceAs(hit.place) }
                             DirectionsListRow(
                                 title = hit.place.title,
                                 details = hit.place.detailLines,
                                 trailing = hit.place.distanceMeters?.let { formatDistanceMeters(it, imperial) }.orEmpty(),
+                                trailingIcon = if (favorite) LightIcons.STAR else LightIcons.STAR_OUTLINE,
+                                trailingDescription = if (favorite) "Remove favorite" else "Add favorite",
+                                onTrailingClick = { OrganicMapsBackend.toggleFavorite(hit.place) },
                                 onClick = {
                                     OrganicMapsBackend.selectSearchHit(hit)
                                     goBack()
@@ -1000,6 +1004,9 @@ class RecentsScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Boo
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val snapshot by OrganicMapsBackend.state.collectAsState()
+        val favorites = snapshot.favorites
+        val recents = snapshot.recents.filterNot { place -> favorites.any { it.samePlaceAs(place) } }
+        val hasAny = favorites.isNotEmpty() || recents.isNotEmpty()
 
         LightTheme(colors = themeColors) {
             Column(
@@ -1016,11 +1023,11 @@ class RecentsScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Boo
                     rightButton = LightBarButton.Text(
                         text = "Clear",
                         onClick = { OrganicMapsBackend.clearRecents() },
-                        enabled = snapshot.recents.isNotEmpty(),
+                        enabled = recents.isNotEmpty(),
                     ),
-                    centerTitle = if (snapshot.recents.isEmpty()) "Recents" else null,
+                    centerTitle = if (hasAny) null else "Recents",
                 )
-                if (snapshot.recents.isEmpty()) {
+                if (!hasAny) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1029,7 +1036,7 @@ class RecentsScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Boo
                         contentAlignment = Alignment.Center,
                     ) {
                         LightText(
-                            text = "No recent places",
+                            text = "No favorite or recent places",
                             variant = LightTextVariant.Paragraph,
                             lighten = true,
                             align = TextAlign.Center,
@@ -1044,15 +1051,37 @@ class RecentsScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Boo
                             .padding(horizontal = 1f.gridUnitsAsDp()),
                     ) {
                         Spacer(Modifier.height(0.2f.verticalGridUnitsAsDp()))
-                        snapshot.recents.forEach { place ->
-                            DirectionsListRow(
-                                title = place.title,
-                                details = place.detailLines.ifEmpty { listOf("Dropped pin") },
-                                onClick = {
-                                    OrganicMapsBackend.selectRecent(place)
-                                    goBack(true)
-                                },
-                            )
+                        if (favorites.isNotEmpty()) {
+                            DirectionsSectionTitle("Favorites")
+                            favorites.forEach { place ->
+                                DirectionsListRow(
+                                    title = place.title,
+                                    details = place.detailLines.ifEmpty { listOf("Dropped pin") },
+                                    trailingIcon = LightIcons.STAR,
+                                    trailingDescription = "Remove favorite",
+                                    onTrailingClick = { OrganicMapsBackend.toggleFavorite(place) },
+                                    onClick = {
+                                        OrganicMapsBackend.selectRecent(place)
+                                        goBack(true)
+                                    },
+                                )
+                            }
+                        }
+                        if (recents.isNotEmpty()) {
+                            DirectionsSectionTitle("Recents")
+                            recents.forEach { place ->
+                                DirectionsListRow(
+                                    title = place.title,
+                                    details = place.detailLines.ifEmpty { listOf("Dropped pin") },
+                                    trailingIcon = LightIcons.STAR_OUTLINE,
+                                    trailingDescription = "Add favorite",
+                                    onTrailingClick = { OrganicMapsBackend.toggleFavorite(place) },
+                                    onClick = {
+                                        OrganicMapsBackend.selectRecent(place)
+                                        goBack(true)
+                                    },
+                                )
+                            }
                         }
                         Spacer(Modifier.height(0.8f.verticalGridUnitsAsDp()))
                     }
@@ -1307,7 +1336,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
                         onClick = { navigateTo(::OfflineMapsScreen) },
                     )
                     DirectionsListRow(
-                        title = "Recents",
+                        title = "Recents & favorites",
                         onClick = {
                             navigateTo(::RecentsScreen) { selected ->
                                 if (selected) goBack()

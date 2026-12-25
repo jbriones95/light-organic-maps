@@ -253,15 +253,24 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
                     return@Column
                 }
 
+                val planning = route as? RouteState.Planning
+                val selected = snapshot.selectedPlace
+                val favoriteTarget = planning?.destination ?: selected
+                val favorite = favoriteTarget?.let { target -> snapshot.favorites.any { it.samePlaceAs(target) } } == true
                 DirectionsTopBar(
                     leftButton = LightBarButton.LightIcon(
                         icon = LightIcons.BACK,
                         onClick = { goBack() },
                         contentDescription = "Back",
                     ),
+                    rightButton = if (favoriteTarget != null) {
+                        LightBarButton.LightIcon(
+                            icon = if (favorite) LightIcons.STAR else LightIcons.STAR_OUTLINE,
+                            onClick = { OrganicMapsBackend.toggleFavorite(favoriteTarget) },
+                            contentDescription = if (favorite) "Remove favorite" else "Add favorite",
+                        )
+                    } else null,
                 )
-                val planning = route as? RouteState.Planning
-                val selected = snapshot.selectedPlace
                 if (planning != null) {
                     val detail = when (planning.phase) {
                         PlanningPhase.Building -> "${planning.progress.coerceIn(0, 100)}%"
@@ -452,7 +461,7 @@ private fun MapInfoBand(title: String, details: List<String>) {
 
 @Composable
 private fun BoxScope.MapCanvas(snapshot: MapsSnapshot) {
-    if (snapshot.backendReady) {
+    if (snapshot.backendReady && !snapshot.carProjectionActive) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->

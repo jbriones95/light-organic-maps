@@ -159,6 +159,11 @@ class OrganicMapHost(context: Context, private val onGraphicsError: (String) -> 
         runCatching { owner.destroy() }
     }
 
+    /** Removes the MapView from its window so ownership of the engine surface can move. */
+    fun detachFromWindow() {
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
     private class HostLifecycleOwner : LifecycleOwner {
         private val registry = LifecycleRegistry(this)
         override val lifecycle: Lifecycle get() = registry
@@ -207,5 +212,15 @@ object OrganicMapHostHolder {
         }
         host = created
         return created.view
+    }
+
+    /**
+     * Detaches the phone MapView before the car projector attaches its own
+     * surface. The shared native engine only has one surface; leaving the phone
+     * view in a window lets its later surface destruction detach the car map.
+     */
+    @Synchronized
+    fun detachForProjection() {
+        host?.detachFromWindow()
     }
 }

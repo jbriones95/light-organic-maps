@@ -30,6 +30,8 @@ signed with a different key is installed, uninstall it first.
   walking and ride legs instead of turn-by-turn guidance.
 - Spoken turn instructions with street names through the phone's Android
   TextToSpeech engine while navigating, with a Voice guidance setting.
+- Favorite places pinned above recent destinations, with one-tap stars on
+  search results and the map.
 - Background navigation and Light Car projection through a location foreground
   service, keeping location updates and guidance running with the screen off.
 - Directions-style screens for the route form, search, recents, offline maps,
@@ -52,9 +54,9 @@ screen.
 | Steps | Full turn list ending at the destination |
 | Map | Map canvas with attribution, place or route details, and contextual actions |
 | Search | Light's search keyboard and results with distances |
-| Recents | Recent destinations with a Clear action |
+| Recents & favorites | Favorite places pinned at the top, then recent destinations with star toggles and Clear |
 | Offline maps | Downloaded regions and region search with download progress |
-| Settings | Offline maps, Recents, Voice guidance, Map tone and About |
+| Settings | Offline maps, Recents & favorites, Voice guidance, Map tone and About |
 
 ## Architecture
 
@@ -184,8 +186,8 @@ the signing configuration before a production release.
 - Search, routing and rendering run on-device through Organic Maps.
 - Network access is used by Organic Maps for region downloads, map updates and
   A-GPS when allowed.
-- Recents are stored in the tool's private preferences and can be cleared from
-  Recents.
+- Recents and favorites are stored in the tool's private preferences. Favorites
+  stay pinned at the top of Recents & favorites, and Clear only clears recents.
 - Location access is requested through Light's permission prompt and is
   optional. A persistent notification is shown while navigation or the Light
   Car map projection is active.

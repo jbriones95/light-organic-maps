@@ -77,6 +77,11 @@ internal class CarMapProjector(
 
     @Volatile
     private var framesReady = false
+    @Volatile
+    private var publishedFrames = 0
+    private val frameLock = Any()
+    private var pendingJpeg: ByteArray? = null
+    private val firstFrameWatchdog = Runnable { onFirstFrameTimeout() }
 
     @Volatile
     private var navigating = false
@@ -115,6 +120,8 @@ internal class CarMapProjector(
             lastCaptureAt = 0L
             framesReady = false
             framesReadyAtMs = 0L
+            publishedFrames = 0
+            synchronized(frameLock) { pendingJpeg = null }
             readyNotified.set(false)
             fastUntilMs = CarMapPacing.extendFastUntil(
                 SystemClock.uptimeMillis(),
@@ -125,6 +132,8 @@ internal class CarMapProjector(
                 Log.w(TAG, "Car Presentation unavailable; using direct Map surface")
                 startRawMap(maps)
             }
+            mainHandler.removeCallbacks(firstFrameWatchdog)
+            mainHandler.postDelayed(firstFrameWatchdog, FIRST_FRAME_TIMEOUT_MS)
         } catch (error: Throwable) {
             Log.e(TAG, "Could not start car map projector", error)
             onError("Could not start the projected map")
@@ -139,13 +148,13 @@ internal class CarMapProjector(
             context.getSystemService(Context.DISPLAY_SERVICE) as? AndroidDisplayManager ?: return false
         val display = try {
             val config = VirtualDisplayConfig.Builder(VIRTUAL_DISPLAY_NAME, WIDTH, HEIGHT, DPI)
-                .setFlags(AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+                .setFlags(AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION)
                 .setSurface(imageSurface)
                 .setRequestedRefreshRate(CAR_DISPLAY_FPS)
                 .build()
             androidDisplayManager.createVirtualDisplay(config)
         } catch (error: Throwable) {
-            Log.w(TAG, "VirtualDisplay config failed: ${error.message}; using default refresh rate")
+            Log.w(TAG, "VirtualDisplay config failed: ${error.message}; trying legacy")
             runCatching {
                 androidDisplayManager.createVirtualDisplay(
                     VIRTUAL_DISPLAY_NAME,
@@ -153,9 +162,9 @@ internal class CarMapProjector(
                     HEIGHT,
                     DPI,
                     imageSurface,
-                    AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    AndroidDisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,
                 )
-            }.getOrNull()
+            }.onFailure { Log.w(TAG, "VirtualDisplay legacy failed: ${it.message}") }.getOrNull()
         } ?: return false
 
         val carPresentation = try {
@@ -266,6 +275,81 @@ internal class CarMapProjector(
         framesReady = true
         lastCaptureAt = 0L
         pulse()
+        // The engine may have finished drawing its first frame before the
+        // surface was marked ready and then gone idle; publish that stashed
+        // frame (or one from the short startup delay) instead of waiting for
+        // a redraw that may never come while the map is static.
+        publishPendingIfAny()
+        mainHandler.postDelayed({ publishPendingIfAny() }, READY_FRAME_DELAY_MS + 20L)
+    }
+
+    private fun publishPendingIfAny() {
+        if (closed.get() || !active.get() || publishedFrames > 0) return
+        val pending = synchronized(frameLock) { pendingJpeg.also { pendingJpeg = null } } ?: return
+        lastCaptureAt = SystemClock.uptimeMillis()
+        publishFrame(pending)
+    }
+
+    /** Worker thread. Hands a JPEG to the backend and reminds it of the first frame. */
+    private fun publishFrame(jpeg: ByteArray) {
+        onFrame(jpeg)
+        if (publishedFrames == 0) {
+            Log.i(TAG, "First projected map frame published")
+            mainHandler.post {
+                if (!closed.get()) OrganicMapsBackend.onCarProjectorFramePublished()
+            }
+        }
+        publishedFrames += 1
+        mainHandler.removeCallbacks(firstFrameWatchdog)
+    }
+
+    /**
+     * A Presentation that never laid out, or a surface that never rendered,
+     * would otherwise leave Light Car on "Waiting for the map..." forever.
+     * Switch to the direct surface once, then report an error if that stalls too.
+     */
+    private fun onFirstFrameTimeout() {
+        if (closed.get() || publishedFrames > 0 || !active.get()) return
+        val maps = OrganicMapsBackend.organicMapsInstance()
+        if (maps == null) {
+            onError("Maps are still loading")
+            return
+        }
+        if (usedPresentation) {
+            Log.w(TAG, "No projected frame after ${FIRST_FRAME_TIMEOUT_MS}ms; using direct Map surface")
+            releasePresentation()
+            readyNotified.set(false)
+            framesReady = false
+            framesReadyAtMs = 0L
+            // Let the dismissed Presentation's surface finish tearing down
+            // before the ImageReader surface is attached to the engine.
+            mainHandler.postDelayed({
+                if (closed.get() || publishedFrames > 0) return@postDelayed
+                val current = OrganicMapsBackend.organicMapsInstance() ?: return@postDelayed
+                runCatching { startRawMap(current) }
+                    .onFailure {
+                        Log.e(TAG, "Direct car map surface failed", it)
+                        onError("Could not start the projected map")
+                    }
+                mainHandler.postDelayed(firstFrameWatchdog, FIRST_FRAME_TIMEOUT_MS)
+            }, 300L)
+        } else {
+            Log.w(TAG, "Car map produced no frames after ${FIRST_FRAME_TIMEOUT_MS}ms")
+            onError("The projected map did not start rendering")
+        }
+    }
+
+    /** Main thread. Releases Presentation resources without closing the reader/worker. */
+    private fun releasePresentation() {
+        usedPresentation = false
+        runCatching { presentation?.dismiss() }
+        runCatching { lifecycleOwner?.destroy() }
+        runCatching { virtualDisplay?.release() }
+        presentation = null
+        lifecycleOwner = null
+        mapController = null
+        mapView = null
+        virtualDisplay = null
     }
 
     fun setActive(value: Boolean) {
@@ -278,6 +362,10 @@ internal class CarMapProjector(
                 lifecycleOwner?.moveToResumed()
                 if (!usedPresentation) map?.onResume()
                 applyVisibleRect()
+                if (publishedFrames == 0) {
+                    mainHandler.removeCallbacks(firstFrameWatchdog)
+                    mainHandler.postDelayed(firstFrameWatchdog, FIRST_FRAME_TIMEOUT_MS)
+                }
             } else {
                 lifecycleOwner?.moveToStarted()
                 if (!usedPresentation) map?.onPause()
@@ -329,16 +417,10 @@ internal class CarMapProjector(
         if (!closed.compareAndSet(false, true)) return
         active.set(false)
         framesReady = false
+        mainHandler.removeCallbacks(firstFrameWatchdog)
         runCatching { reader?.setOnImageAvailableListener(null, null) }
         if (usedPresentation) {
-            runCatching { presentation?.dismiss() }
-            runCatching { lifecycleOwner?.destroy() }
-            runCatching { virtualDisplay?.release() }
-            presentation = null
-            lifecycleOwner = null
-            mapController = null
-            mapView = null
-            virtualDisplay = null
+            releasePresentation()
         } else {
             runCatching {
                 map?.let { m ->
@@ -375,13 +457,24 @@ internal class CarMapProjector(
             null
         } ?: return
         try {
-            if (!active.get() || !framesReady) return
+            if (!active.get()) return
             val now = SystemClock.uptimeMillis()
-            if (now < framesReadyAtMs) return
+            if (!framesReady || now < framesReadyAtMs) {
+                // Startup frames arrive before visible area/zoom are settled.
+                // Keep the newest encoded one so a static map still gives the
+                // car a first frame once initialization finishes.
+                val staged = imageToJpeg(image) ?: return
+                synchronized(frameLock) {
+                    if (!framesReady || SystemClock.uptimeMillis() < framesReadyAtMs) {
+                        pendingJpeg = staged
+                    }
+                }
+                return
+            }
             if (now - lastCaptureAt < CarMapPacing.intervalMs(now, navigating, fastUntilMs)) return
             lastCaptureAt = now
             val jpeg = imageToJpeg(image) ?: return
-            if (!closed.get() && active.get()) onFrame(jpeg)
+            if (!closed.get() && active.get()) publishFrame(jpeg)
         } catch (error: Throwable) {
             Log.w(TAG, "Could not encode car map frame: ${error.message}")
         } finally {
@@ -464,6 +557,7 @@ internal class CarMapProjector(
         private const val CAR_DISPLAY_FPS = 15f
         private const val JPEG_QUALITY = 62
         private const val READY_FALLBACK_DELAY_MS = 450L
+        private const val FIRST_FRAME_TIMEOUT_MS = 2_500L
         private const val READY_FRAME_DELAY_MS = 80L
         private const val WORKER_JOIN_MS = 600L
         private const val VIRTUAL_DISPLAY_NAME = "LightMapsCarMap"

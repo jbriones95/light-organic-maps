@@ -85,6 +85,19 @@ public final class Map
   private CallbackUnsupported mCallbackUnsupported;
 
   private static int sCurrentDpi = 0;
+  // The native engine is process-wide and renders to one surface at a time.
+  // Track which Map attached it so a phone MapView's later surface teardown
+  // cannot detach the surface a car projector is currently rendering to.
+  private static Map sSurfaceOwner;
+  // While a car projector owns the engine, phone MapViews must not create
+  // another Vulkan surface for the same engine.
+  private static boolean sCarProjectionActive;
+
+  /** Marks that a car display is active and phone MapViews should not attach surfaces. */
+  public static void setCarProjectionActive(boolean active)
+  {
+    sCarProjectionActive = active;
+  }
 
   /**
    * Creates a low-level surface controller for the given display type.
@@ -173,6 +186,16 @@ public final class Map
     Assert.debug(mLocationHelper != null, "LocationHelper must be initialized before calling onSurfaceCreated");
 
     Logger.d(TAG, "mSurfaceCreated = " + mSurfaceCreated);
+    // Only while the engine surface is actually owned by a car Map: a phone
+    // MapView must not create another Vulkan surface over it. It may still
+    // attach when no car surface exists yet or after projection ends.
+    if (sCarProjectionActive && mDisplayType != DisplayType.Car && sSurfaceOwner != null &&
+        sSurfaceOwner != this && sSurfaceOwner.mDisplayType == DisplayType.Car)
+    {
+      mSurfaceCreated = false;
+      mSurfaceAttached = false;
+      return;
+    }
     if (nativeIsEngineCreated())
     {
       if (sCurrentDpi != surfaceDpi)
@@ -188,6 +211,7 @@ public final class Map
           mCallbackUnsupported.report();
         return;
       }
+      sSurfaceOwner = this;
       mSurfaceCreated = true;
       mSurfaceAttached = true;
       mRequireResize = true;
@@ -206,6 +230,7 @@ public final class Map
         mCallbackUnsupported.report();
       return;
     }
+    sSurfaceOwner = this;
     sCurrentDpi = surfaceDpi;
 
     if (firstStart)
@@ -231,6 +256,8 @@ public final class Map
     Logger.d(TAG, "mSurfaceCreated = " + mSurfaceCreated);
     if (!mSurfaceCreated || (!mRequireResize && isSurfaceCreating))
       return;
+    if (sSurfaceOwner != null && sSurfaceOwner != this)
+      return;
 
     nativeSurfaceChanged(surface, surfaceFrame.width(), surfaceFrame.height());
 
@@ -250,9 +277,17 @@ public final class Map
     if (!mSurfaceCreated || !mSurfaceAttached)
       return;
 
-    nativeDetachSurface(!activityIsChangingConfigurations);
-    mSurfaceCreated = !nativeDestroySurfaceOnDetach();
     mSurfaceAttached = false;
+    if (sSurfaceOwner != this)
+    {
+      // The shared engine now renders to another Map (for example the car
+      // projector); this view's old surface must not detach that surface.
+      mSurfaceCreated = false;
+      return;
+    }
+    nativeDetachSurface(!activityIsChangingConfigurations);
+    sSurfaceOwner = null;
+    mSurfaceCreated = !nativeDestroySurfaceOnDetach();
   }
 
   /**
@@ -302,14 +337,14 @@ public final class Map
   public void onPause()
   {
     // Pause/Resume can be called without surface creation/destroy.
-    if (mSurfaceAttached)
+    if (mSurfaceAttached && sSurfaceOwner == this)
       nativePauseSurfaceRendering();
   }
 
   public void onResume()
   {
     // Pause/Resume can be called without surface creation/destroy.
-    if (mSurfaceAttached)
+    if (mSurfaceAttached && sSurfaceOwner == this)
       nativeResumeSurfaceRendering();
   }
 

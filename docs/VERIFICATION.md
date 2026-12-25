@@ -81,7 +81,7 @@ Phone:
    Home should show the route form: clock, `From: Current location`, `To:`,
    `Mode of Transportation`, and the Settings / `START` / Map bar.
 2. Open the mode page and choose Driving, Transit, Walking or Bicycling. Open
-   Settings and visit Offline maps, Recents, Voice guidance (On / Off), Map
+   Settings and visit Offline maps, Recents & favorites, Voice guidance (On / Off), Map
    tone (Dark / Clear) and About.
 3. Tap `To:`, type a place on Light's keyboard and submit. Results should show
    distances; selecting one fills the `To:` field. With a region downloaded
