@@ -72,6 +72,7 @@ internal class CarMapProjector(
     private var map: Map? = null
     private var surface: Surface? = null
 
+    @Volatile
     private var lastCaptureAt = 0L
     private var framesReadyAtMs = 0L
 
@@ -89,11 +90,22 @@ internal class CarMapProjector(
     @Volatile
     private var fastUntilMs = 0L
 
-    // Worker-thread buffers reused between frames.
+    @Volatile
+    private var followUntilMs = 0L
+
+    @Volatile
+    private var idlePaused = false
+    private var surfaceResumed = false
+
+    // Worker-thread buffers reused between frames. Encoding only happens after
+    // the incoming pixels are compared with the last published frame.
     private val pixelBytes = ByteArray(WIDTH * HEIGHT * 4)
+    private val lastPublishedPixels = ByteArray(WIDTH * HEIGHT * 4)
+    private var hasPublishedPixels = false
     private val pixelBuffer = ByteBuffer.wrap(pixelBytes)
     private val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     private val jpegBuffer = ByteArrayOutputStream(96 * 1024)
+    private val idlePauseRunnable = Runnable { checkIdlePause() }
 
     @Volatile
     private var visibleLeft = 0f
@@ -103,7 +115,6 @@ internal class CarMapProjector(
     private var visibleRight = 1f
     @Volatile
     private var visibleBottom = 1f
-    private var visibleRectApplied = false
 
     /** Main thread only. */
     fun start() {
@@ -120,9 +131,14 @@ internal class CarMapProjector(
             lastCaptureAt = 0L
             framesReady = false
             framesReadyAtMs = 0L
+            followUntilMs = 0L
+            idlePaused = false
+            surfaceResumed = false
+            hasPublishedPixels = false
             publishedFrames = 0
             synchronized(frameLock) { pendingJpeg = null }
             readyNotified.set(false)
+            mainHandler.removeCallbacks(idlePauseRunnable)
             fastUntilMs = CarMapPacing.extendFastUntil(
                 SystemClock.uptimeMillis(),
                 0L,
@@ -224,6 +240,7 @@ internal class CarMapProjector(
         mapController = controller
         lifecycleOwner = owner
         usedPresentation = true
+        surfaceResumed = true
         controller.updateMyPositionRoutingOffset(0)
         controller.updateBottomWidgetsOffset(10_000, 0)
         if (Map.isEngineCreated()) {
@@ -260,6 +277,7 @@ internal class CarMapProjector(
         carMap.onSurfaceCreated(context, imageSurface, Rect(0, 0, WIDTH, HEIGHT), DPI)
         map = carMap
         surface = imageSurface
+        surfaceResumed = true
         if (Map.isEngineCreated()) {
             OrganicMapsBackend.onRendererCreated()
             mainHandler.postDelayed({ notifyRendererReady() }, READY_FALLBACK_DELAY_MS)
@@ -284,7 +302,7 @@ internal class CarMapProjector(
     }
 
     private fun publishPendingIfAny() {
-        if (closed.get() || !active.get() || publishedFrames > 0) return
+        if (closed.get() || !active.get() || idlePaused || publishedFrames > 0) return
         val pending = synchronized(frameLock) { pendingJpeg.also { pendingJpeg = null } } ?: return
         lastCaptureAt = SystemClock.uptimeMillis()
         publishFrame(pending)
@@ -296,7 +314,10 @@ internal class CarMapProjector(
         if (publishedFrames == 0) {
             Log.i(TAG, "First projected map frame published")
             mainHandler.post {
-                if (!closed.get()) OrganicMapsBackend.onCarProjectorFramePublished()
+                if (!closed.get()) {
+                    OrganicMapsBackend.onCarProjectorFramePublished()
+                    scheduleIdleCheck()
+                }
             }
         }
         publishedFrames += 1
@@ -350,25 +371,30 @@ internal class CarMapProjector(
         mapController = null
         mapView = null
         virtualDisplay = null
+        surfaceResumed = false
     }
 
     fun setActive(value: Boolean) {
-        val wasActive = active.getAndSet(value)
-        if (value == wasActive) return
-        mainHandler.post {
-            if (closed.get()) return@post
-            if (value) {
-                pulse()
-                lifecycleOwner?.moveToResumed()
-                if (!usedPresentation) map?.onResume()
+        active.set(value)
+        if (value) {
+            val now = SystemClock.uptimeMillis()
+            fastUntilMs = CarMapPacing.extendFastUntil(now, fastUntilMs)
+            wakeFromIdlePause()
+            mainHandler.post {
+                if (closed.get() || !active.get()) return@post
+                if (!surfaceResumed) resumeSurface()
                 applyVisibleRect()
                 if (publishedFrames == 0) {
                     mainHandler.removeCallbacks(firstFrameWatchdog)
                     mainHandler.postDelayed(firstFrameWatchdog, FIRST_FRAME_TIMEOUT_MS)
                 }
-            } else {
-                lifecycleOwner?.moveToStarted()
-                if (!usedPresentation) map?.onPause()
+                scheduleIdleCheck()
+            }
+        } else {
+            mainHandler.post {
+                if (closed.get() || active.get()) return@post
+                mainHandler.removeCallbacks(idlePauseRunnable)
+                pauseSurface()
             }
         }
     }
@@ -376,12 +402,80 @@ internal class CarMapProjector(
     /** Turns on continuous guidance-rate frames while turn-by-turn navigation runs. */
     fun setNavigating(value: Boolean) {
         navigating = value
-        if (value) pulse()
+        if (value) {
+            wakeFromIdlePause()
+            scheduleIdleCheck()
+        } else {
+            // Give the finished route one short active window so its final
+            // redraw is published before the idle pause kicks in.
+            pulse()
+        }
     }
 
-    /** Keeps guidance-rate frames briefly after a map gesture or programmatic move. */
+    /** Keeps gesture-rate frames briefly after a map gesture or programmatic move. */
     fun pulse() {
-        fastUntilMs = CarMapPacing.extendFastUntil(SystemClock.uptimeMillis(), fastUntilMs)
+        val now = SystemClock.uptimeMillis()
+        fastUntilMs = CarMapPacing.extendFastUntil(now, fastUntilMs)
+        wakeFromIdlePause()
+        scheduleIdleCheck()
+    }
+
+    /** Keeps live-follow cadence while location fixes show real movement. */
+    fun follow() {
+        val now = SystemClock.uptimeMillis()
+        followUntilMs = CarMapPacing.extendFollowUntil(now, followUntilMs)
+        wakeFromIdlePause()
+        scheduleIdleCheck()
+    }
+
+    /** Main thread. Resumes a paused renderer after idle or on new activity. */
+    private fun wakeFromIdlePause() {
+        if (!idlePaused) return
+        idlePaused = false
+        mainHandler.post {
+            if (closed.get() || !active.get()) return@post
+            resumeSurface()
+            scheduleIdleCheck()
+        }
+    }
+
+    private fun resumeSurface() {
+        if (surfaceResumed) return
+        surfaceResumed = true
+        lifecycleOwner?.moveToResumed()
+        if (!usedPresentation) map?.onResume()
+        applyVisibleRect()
+        lastCaptureAt = 0L
+    }
+
+    private fun pauseSurface() {
+        if (!surfaceResumed) return
+        surfaceResumed = false
+        lifecycleOwner?.moveToStarted()
+        if (!usedPresentation) map?.onPause()
+    }
+
+    /** Main thread. Arms one idle-pause check for the current activity deadlines. */
+    private fun scheduleIdleCheck() {
+        mainHandler.removeCallbacks(idlePauseRunnable)
+        if (closed.get() || !active.get() || navigating) return
+        val now = SystemClock.uptimeMillis()
+        val pauseAt = CarMapPacing.idlePauseAtMs(fastUntilMs, followUntilMs)
+        mainHandler.postDelayed(idlePauseRunnable, (pauseAt - now).coerceAtLeast(0L))
+    }
+
+    /** Main thread. Stops the native map renderer once the visible map is static. */
+    private fun checkIdlePause() {
+        if (closed.get() || !active.get() || navigating || idlePaused) return
+        if (publishedFrames == 0) return
+        val now = SystemClock.uptimeMillis()
+        if (!CarMapPacing.shouldPauseForIdle(now, navigating, fastUntilMs, followUntilMs)) {
+            scheduleIdleCheck()
+            return
+        }
+        idlePaused = true
+        pauseSurface()
+        Log.d(TAG, "Projected map idle; paused rendering")
     }
 
     /**
@@ -395,7 +489,6 @@ internal class CarMapProjector(
         visibleTop = top
         visibleRight = right
         visibleBottom = bottom
-        visibleRectApplied = false
         mainHandler.post {
             if (!closed.get()) applyVisibleRect()
         }
@@ -409,7 +502,6 @@ internal class CarMapProjector(
         val bottom = (visibleBottom * HEIGHT).toInt().coerceIn(top + 1, HEIGHT)
         runCatching { Framework.nativeSetVisibleRect(left, top, right, bottom) }
             .onFailure { Log.w(TAG, "Could not set visible rect: ${it.message}") }
-        visibleRectApplied = true
     }
 
     /** Main thread only. */
@@ -417,7 +509,10 @@ internal class CarMapProjector(
         if (!closed.compareAndSet(false, true)) return
         active.set(false)
         framesReady = false
+        idlePaused = false
+        surfaceResumed = false
         mainHandler.removeCallbacks(firstFrameWatchdog)
+        mainHandler.removeCallbacks(idlePauseRunnable)
         runCatching { reader?.setOnImageAvailableListener(null, null) }
         if (usedPresentation) {
             releasePresentation()
@@ -448,6 +543,8 @@ internal class CarMapProjector(
         worker = null
     }
 
+    private fun canRender(): Boolean = !closed.get() && active.get() && !idlePaused
+
     private fun onImageAvailable(source: ImageReader) {
         if (closed.get()) return
         val image = try {
@@ -457,24 +554,32 @@ internal class CarMapProjector(
             null
         } ?: return
         try {
-            if (!active.get()) return
+            if (!canRender()) return
             val now = SystemClock.uptimeMillis()
             if (!framesReady || now < framesReadyAtMs) {
                 // Startup frames arrive before visible area/zoom are settled.
-                // Keep the newest encoded one so a static map still gives the
-                // car a first frame once initialization finishes.
-                val staged = imageToJpeg(image) ?: return
+                // Keep the newest changed frame so a static map still gives
+                // the car a first frame once initialization finishes.
+                val staged = encodeIfChanged(image) ?: return
+                var kept = false
                 synchronized(frameLock) {
                     if (!framesReady || SystemClock.uptimeMillis() < framesReadyAtMs) {
                         pendingJpeg = staged
+                        commitPixels()
+                        kept = true
                     }
                 }
+                if (kept) return
+                if (!pacingDue(now) || !canRender()) return
+                commitPixels()
+                publishFrame(staged)
                 return
             }
-            if (now - lastCaptureAt < CarMapPacing.intervalMs(now, navigating, fastUntilMs)) return
-            lastCaptureAt = now
-            val jpeg = imageToJpeg(image) ?: return
-            if (!closed.get() && active.get()) publishFrame(jpeg)
+            if (!pacingDue(now)) return
+            val jpeg = encodeIfChanged(image) ?: return
+            if (!canRender()) return
+            commitPixels()
+            publishFrame(jpeg)
         } catch (error: Throwable) {
             Log.w(TAG, "Could not encode car map frame: ${error.message}")
         } finally {
@@ -482,48 +587,69 @@ internal class CarMapProjector(
         }
     }
 
-    private fun imageToJpeg(image: Image): ByteArray? {
-        val plane = image.planes.firstOrNull() ?: return null
+    private fun pacingDue(now: Long): Boolean {
+        val interval = CarMapPacing.intervalMs(now, navigating, fastUntilMs, followUntilMs)
+        if (now - lastCaptureAt < interval) return false
+        lastCaptureAt = now
+        return true
+    }
+
+    private fun commitPixels() {
+        System.arraycopy(pixelBytes, 0, lastPublishedPixels, 0, pixelBytes.size)
+        hasPublishedPixels = true
+    }
+
+    /** Copies raw pixels and returns a JPEG only when they differ from the last published frame. */
+    private fun encodeIfChanged(image: Image): ByteArray? {
+        if (!readPixels(image)) return null
+        if (hasPublishedPixels && pixelBytes.contentEquals(lastPublishedPixels)) return null
+        pixelBuffer.clear()
+        pixelBuffer.put(pixelBytes)
+        pixelBuffer.flip()
+        bitmap.copyPixelsFromBuffer(pixelBuffer)
+        jpegBuffer.reset()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer)) return null
+        return jpegBuffer.toByteArray()
+    }
+
+    private fun readPixels(image: Image): Boolean {
+        val plane = image.planes.firstOrNull() ?: return false
         val buffer = plane.buffer
         val width = image.width
         val height = image.height
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
         val limit = buffer.limit()
-        if (width != WIDTH || height != HEIGHT) return null
+        if (width != WIDTH || height != HEIGHT) return false
 
         // ImageReader's RGBA_8888 plane and Android's ARGB_8888 bitmap both use
         // R, G, B, A byte order in memory, so the channels are copied as-is.
         // The only transformation is stripping any row padding.
         if (pixelStride == 4 && rowStride == WIDTH * 4 && limit >= pixelBytes.size) {
             buffer.rewind()
-            bitmap.copyPixelsFromBuffer(buffer)
-        } else {
-            var dst = 0
-            for (y in 0 until height) {
-                val rowStart = y * rowStride
-                for (x in 0 until width) {
-                    val src = rowStart + x * pixelStride
-                    if (src + 3 < limit) {
-                        pixelBytes[dst] = buffer.get(src)
-                        pixelBytes[dst + 1] = buffer.get(src + 1)
-                        pixelBytes[dst + 2] = buffer.get(src + 2)
-                        pixelBytes[dst + 3] = buffer.get(src + 3)
-                    } else {
-                        pixelBytes[dst] = 0xFF.toByte()
-                        pixelBytes[dst + 1] = 0xFF.toByte()
-                        pixelBytes[dst + 2] = 0xFF.toByte()
-                        pixelBytes[dst + 3] = 0xFF.toByte()
-                    }
-                    dst += 4
-                }
-            }
-            pixelBuffer.clear()
-            bitmap.copyPixelsFromBuffer(pixelBuffer)
+            buffer.get(pixelBytes, 0, pixelBytes.size)
+            return true
         }
-        jpegBuffer.reset()
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer)) return null
-        return jpegBuffer.toByteArray()
+        var dst = 0
+        for (y in 0 until height) {
+            val rowStart = y * rowStride
+            for (x in 0 until width) {
+                val src = rowStart + x * pixelStride
+                if (src + 3 < limit) {
+                    pixelBytes[dst] = buffer.get(src)
+                    pixelBytes[dst + 1] = buffer.get(src + 1)
+                    pixelBytes[dst + 2] = buffer.get(src + 2)
+                    pixelBytes[dst + 3] = buffer.get(src + 3)
+                } else {
+                    pixelBytes[dst] = 0xFF.toByte()
+                    pixelBytes[dst + 1] = 0xFF.toByte()
+                    pixelBytes[dst + 2] = 0xFF.toByte()
+                    pixelBytes[dst + 3] = 0xFF.toByte()
+                }
+                dst += 4
+            }
+        }
+        return true
     }
 
     private class ProjectorLifecycleOwner : LifecycleOwner {
@@ -548,14 +674,16 @@ internal class CarMapProjector(
     }
 
     companion object {
-        const val WIDTH = 1280
-        const val HEIGHT = 720
+        const val WIDTH = 960
+        const val HEIGHT = 540
         const val MIME = "image/jpeg"
-        private const val DPI = 160
-        // The map is captured at up to 6.25 fps; 15 fps keeps gestures and
-        // guidance smooth without letting the off-screen display render at 60.
-        private const val CAR_DISPLAY_FPS = 15f
-        private const val JPEG_QUALITY = 62
+        // 960x540 at 120 dpi keeps the same logical map layout as 1280x720
+        // at 160 dpi while removing ~44% of the rasterized and encoded pixels.
+        private const val DPI = 120
+        // Active capture runs at 5 fps. A 10 fps display refresh holds that
+        // cadence and short gesture bursts without rendering at 60 fps.
+        private const val CAR_DISPLAY_FPS = 10f
+        private const val JPEG_QUALITY = 55
         private const val READY_FALLBACK_DELAY_MS = 450L
         private const val FIRST_FRAME_TIMEOUT_MS = 2_500L
         private const val READY_FRAME_DELAY_MS = 80L

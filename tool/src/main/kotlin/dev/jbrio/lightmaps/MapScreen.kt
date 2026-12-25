@@ -180,7 +180,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
             if (!snapshot.isNavigating) return@LaunchedEffect
             while (isActive) {
                 OrganicMapsBackend.refreshForPoll()
-                delay(1000)
+                delay(5_000)
             }
         }
 

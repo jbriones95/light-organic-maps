@@ -191,12 +191,12 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
             }
         }
 
-        // Keep guidance fresh while this page is the visible screen.
+        // Defensive fallback; location fixes normally refresh guidance directly.
         LaunchedEffect(snapshot.isNavigating) {
             if (!snapshot.isNavigating) return@LaunchedEffect
             while (isActive) {
                 OrganicMapsBackend.refreshForPoll()
-                delay(1000)
+                delay(5_000)
             }
         }
 
