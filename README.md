@@ -84,38 +84,45 @@ screen.
   Maps types directly.
 - `maps-backend` wraps the Organic Maps SDK and exposes one `StateFlow` of
   `MapsSnapshot` to the phone UI, plus a thread-safe latest-frame holder for
-  the car endpoint. `OrganicMapHostHolder` keeps one active `MapView` and
-  `MapController` for the process; guidance expands the warm view inline rather
-  than recreating its surface.
+  the car endpoint. `OrganicMapsBackend` coordinates focused controllers for
+  place storage, search, the hidden route-step probe and car projection.
+  `OrganicMapHostHolder` keeps one active `MapView` and `MapController` for the
+  process; guidance expands the warm view inline rather than recreating its
+  surface.
 - `third_party/organicmaps` contains the Organic Maps SDK sources, engine
   assets, world maps and native libraries as local Gradle modules.
 
 ### Car map projection
 
 `CarMapProjector` in `maps-backend` renders an Organic Maps `DisplayType.Car`
-surface into an off-screen `ImageReader` at 1280x720 and publishes JPEG frames
-while Light Car's map page is open. It sends the visible map rectangle to the
-engine so the route and vehicle arrow stay clear of the guidance band and
-bottom bar. The `Presentation`/`VirtualDisplay` path is tried first, with a
-direct `Map` surface fallback when needed. The phone and car map surfaces attach
-at their final laid-out size, and the projector waits for renderer
-initialization before publishing its first frame.
+surface into an off-screen `ImageReader` at 960x540 (same logical layout as
+1280x720 at 160 dpi) and publishes JPEG frames while Light Car's map page is
+open. It sends the visible map rectangle to the engine so the route and vehicle
+arrow stay clear of the guidance band and bottom bar. The
+`Presentation`/`VirtualDisplay` path is tried first, with a direct `Map` surface
+fallback when needed. The phone and car map surfaces attach at their final
+laid-out size, and the projector waits for renderer initialization before
+publishing its first frame.
 
 To keep projection inexpensive in the background, the virtual display is
-requested at 15 fps, frames are encoded on a worker thread without an extra
-pixel-buffer copy, and navigation or recent map movement uses 160 ms frames
-while an idle projected map drops to a 1 s keep-alive frame. The latest frame is
-kept outside the main UI state, and Light Car's state replies are marshalled on
-a reply thread. When the client sends its known `map_revision`, unchanged bytes
-are omitted from the reply. Unbinding Light Car stops the projector and
-foreground service when navigation is not active.
+requested at 10 fps and frames are encoded on a worker thread with reused
+buffers after comparing incoming pixels with the last published frame. Identical
+frames skip JPEG encoding, frame publishing and revision increments. Navigation
+and gestures target 200 ms or less (5 fps at the display refresh), live location
+following targets 250 ms, and a static map drops to a 1 s keep-alive before
+pausing the native renderer; movement, gestures or route changes resume it. The
+latest frame is kept outside the main UI state, and Light Car's state replies are
+marshalled on a reply thread. When the client sends its known `map_revision`,
+unchanged bytes are omitted from the reply. Unbinding Light Car stops the
+projector and foreground service when navigation is not active.
 
 ### Organic Maps integration
 
 `third_party/organicmaps` is based on upstream tag `2026.12.23-1-android`.
 The engine assets, world maps and `liborganicmaps.so` binaries for `arm64-v8a`
 and `x86_64` match that release. See `third_party/organicmaps/README.md` for
-provenance and licence details.
+provenance and licence details, and `docs/SDK_DELTA.md` for local SDK and
+Organic Maps patches and their upgrade checks.
 
 Local changes include:
 
@@ -151,6 +158,8 @@ Map frame fields (`map_image`, `map_revision`, `map_mime`, `speed_mps`,
 structured turn direction (`maneuver`) are described in the Light Car protocol
 documentation. State requests and commands may include `map_known_revision`;
 when it matches `map_revision`, the reply omits the unchanged `map_image` bytes.
+The endpoint accepts protocol messages only from the Light Car package
+(`dev.jbrio.lightcar`); other UIDs are ignored and logged.
 
 ## Build
 
@@ -177,8 +186,12 @@ SDK libraries. The 32-bit x86 and ARM slices are excluded in
 
 Development and release builds are signed with the public Light SDK
 development key. Release APKs are built by the GitHub Actions workflow in
-`.github/workflows/release.yml`, so every release uses the same key. Replace
-the signing configuration before a production release.
+`.github/workflows/release.yml`, so every release uses the same key. The key is
+public and is not an access boundary; it only keeps update continuity. Signing
+the Light Car endpoint relies on the package check above, and a production
+release would need a private distribution key. The release workflow runs the
+unit tests and lint, then verifies the APK signature and that its package id,
+`versionCode` and `versionName` match `tool/lighttool.toml` before publishing.
 
 ## Privacy
 

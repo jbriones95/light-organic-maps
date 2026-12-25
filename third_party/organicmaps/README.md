@@ -34,9 +34,12 @@ from the official upstream APK for the same tag:
   same tag. They are stored uncompressed, as the native engine requires random
   access.
 
-`OrganicMapsBackend` (in `maps-backend/`) is the only Light Maps code that calls
-Organic Maps APIs directly. The tool module itself stays inside the Light SDK
-source sandbox.
+The `maps-backend` module (`OrganicMapsBackend` and its controllers) is the only
+Light Maps code that calls Organic Maps APIs directly. The tool module itself
+stays inside the Light SDK source sandbox.
+
+The local surface-ownership, saved-location and route-probe additions, plus the
+Light SDK delta, are listed in `docs/SDK_DELTA.md` at the repository root.
 
 ## Licences
 

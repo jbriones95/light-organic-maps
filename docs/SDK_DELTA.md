@@ -1,0 +1,44 @@
+# SDK and vendored source delta
+
+This file records why the repository carries local SDK and Organic Maps changes
+and what must be checked before upgrading either dependency.
+
+## Light SDK
+
+- `gradle.properties` pins `sdkVersion=0.4.7`.
+- Official Light SDK `0.4.8` has no `light-car` capability and no
+  `com.thelightphone.sdk.car` client classes.
+- `plugin/`, `sdk/client/` and `sdk/ui/` carry the local `light-car` capability:
+  manifest generation for the exported `LightCarAppService`, the Messenger
+  protocol classes, projected-audio support and the shared icons used by
+  Light Car.
+- `LightCarCallerPolicy` restricts protocol messages to Light Car
+  (`dev.jbrio.lightcar`). The development signing key is public, so package UID
+  is the trust check rather than a signature permission.
+
+**Upgrade check:** confirm whether upstream gained a supported car-app endpoint
+before applying a new `sdkVersion`; otherwise port the local client classes and
+manifest capability forward and rerun the `sdk:client` tests and lint.
+
+## Organic Maps SDK
+
+- The vendored engine, assets and binaries match upstream tag
+  `2026.12.23-1-android`.
+- Local Java SDK changes let one process-wide native engine be shared safely
+  between the phone `MapView` and the off-screen car `Map` surface:
+  - `Map.java` tracks the attached surface owner and `sCarProjectionActive`,
+    and exposes `isEngineCreated()` and the visible-rect wrapper through
+    `Framework.java`.
+  - `MapView.java` / `MapController.java` expose the `DisplayType.Car` surface
+    path and lifecycle callbacks used by `CarMapProjector`.
+  - `LocationHelper.java` exposes the saved fix and pausing/resuming around the
+    hidden route-step probe.
+- **Upgrade check:** reapply or upstream these surface-ownership guards before
+  replacing `third_party/organicmaps`, then verify phone map, projected map,
+  route probe and favourites on a device.
+
+## Signing
+
+Release and debug APKs use the public Light SDK development key
+(`sdk/keys/lightsdk-dev.jks`). It provides update continuity, not app security;
+do not store secrets in the app or treat the signing key as an access boundary.

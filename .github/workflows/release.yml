@@ -34,7 +34,12 @@ jobs:
       - name: Test and build release APK
         run: |
           chmod +x gradlew
-          ./gradlew :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleRelease --console=plain
+          ./gradlew :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleRelease --console=plain
+
+      - name: Lint
+        run: |
+          chmod +x gradlew
+          ./gradlew :sdk:client:lintDebug :maps-backend:lintDebug :tool:lintDebug --console=plain
 
       - name: Prepare APK
         run: |
@@ -44,6 +49,28 @@ jobs:
           cp tool/build/outputs/apk/release/tool-release.apk "release/light-organic-maps-${VERSION}.apk"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Verify release APK
+        run: |
+          APK="release/light-organic-maps-${VERSION}.apk"
+          ANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(find "$ANDROID_SDK/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          AAPT2="$(find "$ANDROID_SDK/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+          BADGING="$("$AAPT2" dump badging "$APK")"
+          PACKAGE_LINE="$(printf '%s\n' "$BADGING" | grep -m 1 '^package:')"
+          APK_ID="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          APK_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          APK_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          EXPECTED_ID="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
+          EXPECTED_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' tool/lighttool.toml | head -n 1)"
+          EXPECTED_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
+          if [ "$APK_ID" != "$EXPECTED_ID" ] || [ "$APK_CODE" != "$EXPECTED_CODE" ] || [ "$APK_NAME" != "$EXPECTED_NAME" ]; then
+            echo "APK metadata does not match tool/lighttool.toml"
+            echo "  APK:  $APK_ID $APK_CODE $APK_NAME"
+            echo "  toml: $EXPECTED_ID $EXPECTED_CODE $EXPECTED_NAME"
+            exit 1
+          fi
 
       - name: Publish release
         env:

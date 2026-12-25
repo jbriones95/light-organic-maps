@@ -7,25 +7,35 @@ Platform 37. Use `./gradlew` instead of `gradlew.bat` on Linux or macOS.
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
-.\gradlew.bat :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
+.\gradlew.bat :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 41 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 192 tests, 0 failures or errors.
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
-| `MapsModelsTest` (`maps-backend`) | 16 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning |
-| `CarMapPacingTest` (`maps-backend`) | 3 | Active navigation frame pacing, idle keep-alive pacing, and pulse deadlines for projected map frames |
+| `MapsModelsTest` (`maps-backend`) | 17 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning including the supported command set |
+| `CarMapPacingTest` (`maps-backend`) | 5 | Navigation, gesture, live-follow and idle frame pacing, pulse deadlines, and the idle-pause grace period for projected map frames |
+| `CarMapInputPolicyTest` (`maps-backend`) | 2 | Bounds and non-finite checks for Light Car map scroll and scale input |
+| `PlaceCodecTest` (`maps-backend`) | 5 | Versioned favorites/recents encode/decode, arbitrary text, limits, legacy unversioned data, corrupt lines and empty places |
+| `PlaceCollectionsTest` (`maps-backend`) | 4 | Favorite toggle/trim, recent ordering/deduplication and recent cycling |
+| `PlaceStoreTest` (`maps-backend`) | 4 | Favorites/recents persistence, reload, limits, recents-only clear and legacy storage upgrade |
+| `RouteProbeSamplerTest` (`maps-backend`) | 6 | Thinned route-probe sampling, cumulative distances, step-interval selection and probe timing budgets |
+| `RouteProbeResultPolicyTest` (`maps-backend`) | 4 | Complete vs incomplete probe step assembly and cache eligibility |
+| `RouteProbeCacheTest` (`maps-backend`) | 2 | Cache key sensitivity and bounded eviction |
 | `ManeuverIconTest` (`tool`) | 2 | Structured turn arrows overriding conflicting street names, with title fallback for restored routes |
 | `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames, maneuver keys and search items |
 | `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
+| `sdk:client` suite (including `LightCarCallerPolicyTest`) | 121 | Existing SDK audio, NFC, USB and alert tests, plus the Light Car caller allowlist |
 
 ```powershell
 .\gradlew.bat :maps-backend:lintDebug :tool:lintDebug :sdk:client:lintDebug
 .\gradlew.bat :tool:assembleRelease
 ```
 
-Both succeed; the release build is also produced by the GitHub Actions workflow.
+Both succeed; the release build is also produced by the GitHub Actions workflow,
+which also runs the `sdk:client` tests and verifies the signed APK's package id,
+`versionCode` and `versionName` against `tool/lighttool.toml` before publishing.
 
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
@@ -125,6 +135,7 @@ Light Car:
 9. Leave the map page, or disconnect Light Car, and confirm frames stop
    (`project_stop` or service unbind); when not navigating, the navigation
    foreground service and its notification should also stop. On the projected
-   map page, guidance should update smoothly while driving and settle down when
-   the car is parked. If anything fails, check `adb logcat -b crash -d` and the
-   `LightMaps`, `LightMapsCarMap` and `LightCarApps` tags.
+   map page, guidance should update smoothly while driving; when parked, the
+   map should settle and then stop producing frames until a gesture, movement
+   or route change wakes it. If anything fails, check `adb logcat -b crash -d`
+   and the `LightMaps`, `LightMapsCarMap` and `LightCarApps` tags.
