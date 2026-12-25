@@ -9,6 +9,10 @@ import kotlin.math.roundToInt
 /** A WGS84 position in degrees. */
 data class LatLon(val lat: Double, val lon: Double)
 
+/** Stable display id for a place without a provider id. */
+internal fun placeId(lat: Double, lon: Double): String =
+    String.format(Locale.US, "%.5f,%.5f", lat, lon)
+
 /** A place that can be shown on the map, saved to recents, or used as a destination. */
 data class LightPlace(
     val id: String,
@@ -247,6 +251,20 @@ object CarProtocolCommands {
     const val PAUSE = "pause"
     const val NEXT = "next"
     const val PREVIOUS = "previous"
+    const val SELECT_RESULT = "select_result"
+    const val PROJECT_START = "project_start"
+    const val PROJECT_STOP = "project_stop"
+
+    val supported: Set<String> = setOf(
+        TOGGLE,
+        PLAY,
+        PAUSE,
+        NEXT,
+        PREVIOUS,
+        SELECT_RESULT,
+        PROJECT_START,
+        PROJECT_STOP,
+    )
 }
 
 /**

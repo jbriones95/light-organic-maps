@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -22,28 +21,20 @@ import app.organicmaps.sdk.bookmarks.data.MapObject
 import app.organicmaps.sdk.downloader.CountryItem
 import app.organicmaps.sdk.downloader.MapManager
 import app.organicmaps.sdk.location.LocationListener
-import app.organicmaps.sdk.location.LocationState
 import app.organicmaps.sdk.location.LocationUtils
-import app.organicmaps.sdk.routing.CarDirection
-import app.organicmaps.sdk.routing.JunctionInfo
-import app.organicmaps.sdk.routing.PedestrianDirection
 import app.organicmaps.sdk.routing.ResultCodes
 import app.organicmaps.sdk.routing.RouteMarkData
 import app.organicmaps.sdk.routing.RouteMarkType
 import app.organicmaps.sdk.routing.RoutingController
-import app.organicmaps.sdk.routing.RoutingInfo
 import app.organicmaps.sdk.routing.TransitRouteInfo
 import app.organicmaps.sdk.routing.TransitStepInfo
 import app.organicmaps.sdk.routing.TransitStepType
 import app.organicmaps.sdk.search.MapSearchListener
 import app.organicmaps.sdk.search.SearchEngine
-import app.organicmaps.sdk.search.SearchListener
-import app.organicmaps.sdk.search.SearchResult
 import app.organicmaps.sdk.sound.TtsPlayer
 import app.organicmaps.sdk.util.Config
 import java.io.IOException
 import java.util.Locale
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,28 +48,19 @@ import kotlinx.coroutines.flow.update
 object OrganicMapsBackend {
     private const val TAG = "LightMaps"
     private const val PREFS = "light_maps"
-    private const val KEY_RECENTS = "recents"
-    private const val KEY_FAVORITES = "favorites"
     private const val KEY_VOICE_GUIDANCE = "voice_guidance"
-    private const val MAX_RECENTS = 8
-    private const val MAX_FAVORITES = 20
-    private const val PROBE_STEP_MS = 1L
-    private const val PROBE_STEP_DELAY_MS = 0L
-    private const val PROBE_RESET_DELAY_MS = 80L
-    private const val MAX_PROBE_CACHE_ENTRIES = 8
-    private const val SEARCH_VIEWPORT_ZOOM = 12
-    private const val CAR_PULSE_DEGREES = 0.00003
 
     private val _state = MutableStateFlow(MapsSnapshot())
     val state: StateFlow<MapsSnapshot> = _state.asStateFlow()
 
-    private val _recentPlaces = mutableListOf<LightPlace>()
-    private val _favoritePlaces = mutableListOf<LightPlace>()
     private var context: Context? = null
     private var prefs: SharedPreferences? = null
+    private val placeStore = PlaceStore(
+        read = { key -> prefs?.getString(key, null) },
+        write = { key, value -> prefs?.edit()?.putString(key, value)?.apply() },
+    )
     private var organicMaps: OrganicMaps? = null
     private var initializing = false
-    private var searchTimestamp = 0L
     private var regionTimestamp = 0L
     private var storageSlot = -1
     private var pendingRoute: LightPlace? = null
@@ -91,51 +73,59 @@ object OrganicMapsBackend {
     private var attachedRoutingHost = false
     private var currentRouteProfile = RouteProfile.Car
     private var navPollToken = 0
-    private var carProjector: CarMapProjector? = null
-    private var carProjectionWanted = false
-    private var carMapFrameRevision = 0
-    private val carFrameLock = Any()
-    @Volatile
-    private var latestCarMapFrame: CarMapFrame? = null
-    private var lastCarPulseLat = Double.NaN
-    private var lastCarPulseLon = Double.NaN
-    private var deviceMapVisible = false
     private var uiVisible = false
     private var processLifecycleRegistered = false
-    private var carViewportLeft = 0f
-    private var carViewportTop = 0f
-    private var carViewportRight = 1f
-    private var carViewportBottom = 1f
     private var routeGeneration = 0
-    private var probedRouteGeneration = -1
-    private var probedRouteSteps: List<RouteInstruction> = emptyList()
-    private var nativeProbeActive = false
-    private var probeGeneration = -1
-    private var probeProfile = RouteProfile.Car
-    private var probePoints: List<RoutePoint> = emptyList()
-    private var probeCumulative: DoubleArray = DoubleArray(0)
-    private var probeIndices: IntArray = IntArray(0)
-    private var probeIndex = 0
-    private var probeSteps = mutableListOf<RouteInstruction>()
-    private var probeCurrentTitle = ""
-    private var probeCurrentManeuver: RouteManeuver? = null
-    private var probeCurrentSignature = ""
-    private var probeLegStartMeters = 0.0
-    private var probeBaseTime = 0L
-    private var probeStartedAtMs = 0L
-    private var probeLastInfo: RoutingInfo? = null
-    private var probeLastInfoCum = 0.0
-    private var pendingProbePoints: List<RoutePoint> = emptyList()
-    private var pendingProbeCacheKey: ProbeCacheKey? = null
-    private val probeCache = HashMap<ProbeCacheKey, List<RouteInstruction>>()
+    private val stepProbe = RouteStepProbe(object : RouteStepProbeHost {
+        override fun routeGeneration(): Int = this@OrganicMapsBackend.routeGeneration
+        override fun planningRoute(): RouteState.Planning? = _state.value.route as? RouteState.Planning
+        override fun currentPosition(): LatLon? = _state.value.myPosition
+        override fun pauseLocation() = pauseLocationForProbe()
+        override fun resumeLocation() = resumeLocationAfterProbe()
+        override fun publishBuiltRoute(token: Int) = this@OrganicMapsBackend.publishBuiltRoute(token)
+    })
 
-    private data class ProbeCacheKey(
-        val profile: RouteProfile,
-        val destination: String,
-        val pointCount: Int,
-        val geometryHash: Long,
-    )
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val carProjection = CarProjectionController(object : CarProjectionHost {
+        override fun snapshot(): MapsSnapshot = _state.value
+        override fun updateSnapshot(transform: (MapsSnapshot) -> MapsSnapshot) {
+            _state.update(transform)
+        }
+        override fun appContext(): Context? = context
+        override fun maps(): OrganicMaps? = organicMaps
+        override fun isUiVisible(): Boolean = uiVisible
+        override fun resumeLocation() = resumeLocationIfPossible()
+        override fun prepareCarMapStyle() = this@OrganicMapsBackend.prepareCarMapStyle()
+        override fun applyPhoneMapStyle() = applyMapStyle(styleFor(_state.value.mapTone))
+        override fun updateBackgroundService() = this@OrganicMapsBackend.updateBackgroundService()
+        override fun detachPhoneMapViews() {
+            OrganicMapHostHolder.detachForProjection()
+        }
+        override fun zoomTo(lat: Double, lon: Double, zoom: Int) =
+            this@OrganicMapsBackend.zoomTo(lat, lon, zoom)
+    })
+    private val searchController = SearchController(object : SearchHost {
+        override fun appContext(): Context? = context
+        override fun snapshot(): MapsSnapshot = _state.value
+        override fun updateSnapshot(transform: (MapsSnapshot) -> MapsSnapshot) {
+            _state.update(transform)
+        }
+        override fun isLocationPermitted(): Boolean = locationPermissionGranted
+        override fun savedPosition(): LatLon? =
+            runCatching { organicMaps?.locationHelper?.savedLocation }.getOrNull()
+                ?.let { LatLon(it.latitude, it.longitude) }
+        override fun rememberPlace(place: LightPlace) = this@OrganicMapsBackend.rememberPlace(place)
+        override fun zoomTo(lat: Double, lon: Double, zoom: Int) =
+            this@OrganicMapsBackend.zoomTo(lat, lon, zoom)
+        override fun stopNavigation() = this@OrganicMapsBackend.stopNavigation()
+        override fun cancelPlanning() = this@OrganicMapsBackend.cancelPlanning()
+        override fun clearPendingRoute() {
+            pendingRoute = null
+            pendingAutoStart = false
+        }
+        override fun requestRoute(destination: LightPlace, profile: RouteProfile, autoStart: Boolean) =
+            this@OrganicMapsBackend.requestRoute(destination, profile, autoStart)
+    })
     private val processLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
             onUiShown()
@@ -144,9 +134,6 @@ object OrganicMapsBackend {
         override fun onStop(owner: LifecycleOwner) {
             onUiHidden()
         }
-    }
-    private val startCarProjectorRunnable = Runnable {
-        if (carProjectionWanted && !deviceMapVisible) ensureCarProjector()
     }
 
     private val routingHost = object : RoutingController.Container {
@@ -158,7 +145,7 @@ object OrganicMapsBackend {
             // The probe and its internal rebuild are not user-visible planning
             // work. Once the route itself is built, keep the displayed result
             // at 100% instead of restarting the percentage from zero.
-            if (nativeProbeActive || probedRouteGeneration == routeGeneration) return
+            if (stepProbe.isActive || stepProbe.isCompleteFor(routeGeneration)) return
             _state.update { snapshot ->
                 val route = snapshot.route
                 if (route is RouteState.Planning) {
@@ -174,52 +161,45 @@ object OrganicMapsBackend {
         }
 
         override fun onBuiltRoute() {
-            if (nativeProbeActive) return
+            if (stepProbe.isActive) return
             val token = routeGeneration
             val route = _state.value.route as? RouteState.Planning ?: return
             if (route.profile == RouteProfile.Transit) {
                 // Transit routes are shown as walking and riding legs, not
                 // turn-by-turn steps, so no guidance probe is needed.
-                probedRouteGeneration = token
-                probedRouteSteps = emptyList()
+                stepProbe.useCached(token, emptyList())
                 publishBuiltRoute(token)
                 return
             }
-            if (probedRouteGeneration != token) {
-                val points = readProbePoints()
-                val key = probeCacheKey(route.profile, route.destination.title, points)
-                val cached = probeCache[key]
+            if (!stepProbe.isCompleteFor(token)) {
+                val points = stepProbe.readPoints()
+                val key = stepProbe.cacheKey(route.profile, route.destination.title, points)
+                val cached = stepProbe.cached(key)
                 if (cached != null) {
                     // Re-planning the same route (for example switching the
                     // profile back): its steps are already known, so skip the
                     // simulated walk and its follow-up rebuild entirely.
                     Log.d(TAG, "Route steps cache hit (${cached.size} steps)")
-                    pendingProbeCacheKey = null
-                    probedRouteSteps = cached
-                    probedRouteGeneration = token
+                    stepProbe.useCached(token, cached)
                     publishBuiltRoute(token)
                     return
                 }
-                pendingProbePoints = points
-                pendingProbeCacheKey = key
                 // The route itself is built; keep showing 100% while the hidden
-                // probe collects the turn list instead of flashing back to 0%.
+                // probe collects the complete turn list without flashing back.
                 markPlanningProgressComplete()
-                // Keep the loading state while a hidden walk along the route
-                // collects the complete turn list from the native router.
-                mainHandler.post { startNativeStepProbe(token) }
+                stepProbe.schedule(token, route.profile, route.destination.title, points)
                 return
             }
             publishBuiltRoute(token)
         }
 
         override fun onNavigationStarted() {
-            if (nativeProbeActive) return
+            if (stepProbe.isActive) return
             _state.update { snapshot ->
                 val route = snapshot.route
                 val destination = snapshot.destination ?: routeDestination(route) ?: return@update snapshot
                 val profile = routeProfile(route) ?: currentRouteProfile
-                val steps = (route as? RouteState.Planning)?.steps ?: probedRouteSteps
+                val steps = (route as? RouteState.Planning)?.steps ?: stepProbe.routeSteps
                 snapshot.copy(
                     route = RouteState.Navigating(
                         destination = destination,
@@ -232,12 +212,12 @@ object OrganicMapsBackend {
                 )
             }
             refreshNavigationInfo()
-            carProjector?.setNavigating(true)
+            carProjection.setNavigating(true)
             updateBackgroundService()
         }
 
         override fun onNavigationCancelled() {
-            if (nativeProbeActive) return
+            if (stepProbe.isActive) return
             finishNavigation("Navigation ended")
         }
 
@@ -271,7 +251,7 @@ object OrganicMapsBackend {
         }
 
         override fun onNavigationStartFailed() {
-            if (nativeProbeActive) return
+            if (stepProbe.isActive) return
             pendingAutoStart = false
             val snapshot = _state.value
             val route = snapshot.route
@@ -285,35 +265,6 @@ object OrganicMapsBackend {
                     ),
                     notice = "Navigation could not start",
                 )
-            }
-        }
-    }
-
-    private val searchListener = object : SearchListener {
-        override fun onResultsUpdate(results: Array<SearchResult>, timestamp: Long) {
-            if (timestamp != searchTimestamp) return
-            val current = _state.value.search as? SearchState.Searching ?: return
-            val hits = results.mapIndexedNotNull { index, result ->
-                if (result.type != SearchResult.TYPE_RESULT) return@mapIndexedNotNull null
-                val place = result.toLightPlace(result.name.ifBlank { result.getTitle(requireContext()) }, index)
-                SearchHit(place, index)
-            }
-            Log.d(TAG, "Search results for \"${current.query}\": ${results.size} raw, ${hits.size} places")
-            _state.update { snapshot ->
-                if (snapshot.search !is SearchState.Searching) snapshot
-                else snapshot.copy(search = SearchState.Results(current.query, hits, complete = false))
-            }
-        }
-
-        override fun onResultsEnd(timestamp: Long) {
-            if (timestamp != searchTimestamp) return
-            _state.update { snapshot ->
-                val search = snapshot.search
-                when (search) {
-                    is SearchState.Results -> snapshot.copy(search = search.copy(complete = true))
-                    is SearchState.Searching -> snapshot.copy(search = SearchState.Results(search.query, emptyList(), complete = true))
-                    SearchState.Idle -> snapshot
-                }
             }
         }
     }
@@ -390,12 +341,13 @@ object OrganicMapsBackend {
             ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
         }
         voiceGuidanceEnabled = prefs?.getBoolean(KEY_VOICE_GUIDANCE, true) ?: true
-        loadRecents()
-        loadFavorites()
+        placeStore.load()
+        val restoredRecents = placeStore.recents()
+        val restoredFavorites = placeStore.favorites()
         _state.update {
             it.copy(
-                recents = _recentPlaces.toList(),
-                favorites = _favoritePlaces.toList(),
+                recents = restoredRecents,
+                favorites = restoredFavorites,
                 voiceGuidanceEnabled = voiceGuidanceEnabled,
             )
         }
@@ -442,7 +394,7 @@ object OrganicMapsBackend {
 
     private fun onMapsReady(om: OrganicMaps) {
         Log.i(TAG, "Organic Maps maps ready")
-        SearchEngine.INSTANCE.addListener(searchListener)
+        SearchEngine.INSTANCE.addListener(searchController.listener)
         SearchEngine.INSTANCE.addMapListener(mapSearchListener)
         Config.TTS.setAnnounceStreets(true)
         applyVoiceGuidanceSetting()
@@ -462,7 +414,7 @@ object OrganicMapsBackend {
         refreshDownloadedRegions()
         // A permission answer can arrive before Organic Maps finishes loading;
         // start location now that the backend is ready if the UI or car needs it.
-        if (locationPermissionGranted && (uiVisible || carProjectionWanted)) {
+        if (locationPermissionGranted && (uiVisible || carProjection.isWanted)) {
             resumeLocationIfPossible()
         }
         // Pick up a route that was already planned before the UI attached.
@@ -474,221 +426,62 @@ object OrganicMapsBackend {
         }
         // Light Car may have opened the projected map page while Organic Maps
         // was still loading its map data.
-        if (carProjectionWanted) ensureCarProjector()
+        if (carProjection.isWanted) carProjection.ensureProjector()
         updateBackgroundService()
     }
 
     // ------------------------------------------------------- car map projection
 
     /** Light Car opened the Maps page: start rendering frames for the car screen. */
-    fun startCarProjection() {
-        carProjectionWanted = true
-        ensureCarProjector()
-        updateBackgroundService()
-    }
+    fun startCarProjection() = carProjection.startProjection()
 
     /** Light Car left the Maps page. Keep the engine alive only while navigating. */
-    fun stopCarProjection() {
-        carProjectionWanted = false
-        carProjector?.setActive(false)
-        clearCarMapFrame()
-        if (!_state.value.isNavigating) stopCarProjectorNow()
-        updateBackgroundService()
-    }
+    fun stopCarProjection() = carProjection.stopProjection()
 
     /** Light Car unbound from the app service: stop projecting and release its resources. */
-    fun onCarClientDisconnected() {
-        carProjectionWanted = false
-        stopCarProjectorNow()
-        updateBackgroundService()
-    }
+    fun onCarClientDisconnected() = carProjection.onClientDisconnected()
 
     /** Latest projected map frame for the Light Car state reply. */
-    fun carMapFrame(): CarMapFrame? = latestCarMapFrame
+    fun carMapFrame(): CarMapFrame? = carProjection.frame()
 
-    private fun publishCarMapFrame(jpeg: ByteArray) {
-        synchronized(carFrameLock) {
-            carMapFrameRevision += 1
-            latestCarMapFrame = CarMapFrame(carMapFrameRevision, jpeg, CarMapProjector.MIME)
-        }
-    }
-
-    private fun clearCarMapFrame() {
-        synchronized(carFrameLock) {
-            latestCarMapFrame = null
-        }
-    }
-
-    private fun pulseCarProjector() {
-        carProjector?.pulse()
-    }
+    private fun pulseCarProjector() = carProjection.pulse()
 
     private fun pulseCarProjectorForLocation(point: LatLon, moving: Boolean) {
-        val projector = carProjector ?: return
-        if (lastCarPulseLat.isNaN() || lastCarPulseLon.isNaN() || moving ||
-            abs(point.lat - lastCarPulseLat) > CAR_PULSE_DEGREES ||
-            abs(point.lon - lastCarPulseLon) > CAR_PULSE_DEGREES
-        ) {
-            lastCarPulseLat = point.lat
-            lastCarPulseLon = point.lon
-            projector.pulse()
-        }
+        carProjection.followForLocation(point, moving)
     }
 
     /**
      * Visible map area as fractions of the projected frame, sent by Light Car
      * from its layout (guidance band / bottom bar excluded).
      */
-    fun setCarViewport(left: Float, top: Float, right: Float, bottom: Float) {
-        if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) return
-        if (left < 0f || top < 0f || right > 1.001f || bottom > 1.001f) return
-        if (right - left < 0.05f || bottom - top < 0.05f) return
-        carViewportLeft = left
-        carViewportTop = top
-        carViewportRight = right
-        carViewportBottom = bottom
-        carProjector?.setVisibleArea(left, top, right, bottom)
-        pulseCarProjector()
-    }
+    fun setCarViewport(left: Float, top: Float, right: Float, bottom: Float) =
+        carProjection.setViewport(left, top, right, bottom)
 
     /** Pan the projected car map; deltas are fractions of the projected frame. */
-    fun carMapScroll(dx: Float, dy: Float) {
-        if (!dx.isFinite() || !dy.isFinite() || !Map.isEngineCreated()) return
-        runCatching {
-            Map.onScroll(
-                (dx * CarMapProjector.WIDTH).toDouble(),
-                (dy * CarMapProjector.HEIGHT).toDouble(),
-            )
-        }.onFailure { Log.w(TAG, "Car map scroll failed: ${it.message}") }
-        pulseCarProjector()
-    }
+    fun carMapScroll(dx: Float, dy: Float) = carProjection.scroll(dx, dy)
 
     /** Pinch-zoom the projected car map around a normalized focus point. */
-    fun carMapScale(factor: Float, focusX: Float, focusY: Float) {
-        if (!factor.isFinite() || !focusX.isFinite() || !focusY.isFinite() || !Map.isEngineCreated()) return
-        if (factor <= 0f || factor > 4f) return
-        val x = focusX.coerceIn(0f, 1f) * CarMapProjector.WIDTH
-        val y = focusY.coerceIn(0f, 1f) * CarMapProjector.HEIGHT
-        runCatching { Map.onScale(factor.toDouble(), x.toDouble(), y.toDouble(), false) }
-            .onFailure { Log.w(TAG, "Car map scale failed: ${it.message}") }
-        pulseCarProjector()
-    }
+    fun carMapScale(factor: Float, focusX: Float, focusY: Float) =
+        carProjection.scale(factor, focusX, focusY)
 
     /**
      * Recenter/cycle the map location mode from the projected screen. Organic
      * Maps' Android Auto renderer uses LocationState.nativeSwitchToNextMode()
      * for its location button; double-tap on Light Car's map does the same.
      */
-    fun carMapLocate() {
-        if (!Map.isEngineCreated()) return
-        resumeLocationIfPossible()
-        runCatching { LocationState.nativeSwitchToNextMode() }
-            .onFailure { Log.w(TAG, "Car map locate failed: ${it.message}") }
-        pulseCarProjector()
-    }
+    fun carMapLocate() = carProjection.locate()
 
     /** The full phone map is about to attach its own surface; pause the car surface. */
-    fun onMapScreenShown() {
-        deviceMapVisible = true
-        mainHandler.removeCallbacks(startCarProjectorRunnable)
-        stopCarProjectorNow()
-    }
+    fun onMapScreenShown() = carProjection.onMapScreenShown()
 
     /** The phone map page is hidden; resume projected frames if the car asked. */
-    fun onMapScreenHidden() {
-        deviceMapVisible = false
-        if (carProjectionWanted) {
-            // Let the phone MapView finish detaching and the home MapView settle
-            // before the car surface switches the shared engine over.
-            mainHandler.removeCallbacks(startCarProjectorRunnable)
-            mainHandler.postDelayed(startCarProjectorRunnable, 1_200L)
-        }
-    }
-
-    private fun ensureCarProjector() {
-        if (!carProjectionWanted || !_state.value.backendReady) return
-        // A backgrounded app has no phone map on screen; a missed hide callback
-        // must not block the car projection for the rest of the session.
-        if (!uiVisible) deviceMapVisible = false
-        if (deviceMapVisible) return
-        if (organicMaps == null) return
-        val existing = carProjector
-        if (existing != null) {
-            existing.setActive(true)
-            resumeLocationIfPossible()
-            return
-        }
-        val appContext = context ?: return
-        // Keep the phone MapView attached until the car surface has produced
-        // its first frame: the engine switches surfaces cleanly only while the
-        // previous window is still alive, and detaching it first leaves the
-        // next surface unable to allocate. The phone MapView is hidden a
-        // moment later by onCarProjectorFramePublished().
-        prepareCarMapStyle()
-        Map.setCarProjectionActive(true)
-        val projector = CarMapProjector(
-            context = appContext,
-            onFrame = { jpeg -> publishCarMapFrame(jpeg) },
-            onError = { message ->
-                Log.w(TAG, "Car map projector: $message")
-            },
-        )
-        carProjector = projector
-        lastCarPulseLat = Double.NaN
-        lastCarPulseLon = Double.NaN
-        projector.setActive(true)
-        projector.setVisibleArea(carViewportLeft, carViewportTop, carViewportRight, carViewportBottom)
-        projector.start()
-        projector.setNavigating(_state.value.isNavigating)
-        resumeLocationIfPossible()
-    }
+    fun onMapScreenHidden() = carProjection.onMapScreenHidden()
 
     /** First frame from the off-screen projector: phone map views now yield the surface. */
-    fun onCarProjectorFramePublished() {
-        if (carProjector == null) return
-        OrganicMapHostHolder.detachForProjection()
-        if (!_state.value.carProjectionActive) {
-            _state.update { it.copy(carProjectionActive = true) }
-        }
-    }
-
-    private fun stopCarProjectorNow() {
-        mainHandler.removeCallbacks(startCarProjectorRunnable)
-        val projector = carProjector
-        carProjector = null
-        lastCarPulseLat = Double.NaN
-        lastCarPulseLon = Double.NaN
-        projector?.stop()
-        Map.setCarProjectionActive(false)
-        clearCarMapFrame()
-        if (_state.value.carProjectionActive) {
-            _state.update { it.copy(carProjectionActive = false) }
-        }
-        // The car renderer uses Organic Maps' vehicle style; hand the engine
-        // back to the phone tone once the projector releases it.
-        if (projector != null && Map.isEngineCreated()) {
-            applyMapStyle(styleFor(_state.value.mapTone))
-        }
-        if (!_state.value.isNavigating && !uiVisible) {
-            runCatching { organicMaps?.locationHelper?.stop() }
-            _state.update { it.copy(locationActive = false, speedMps = 0f) }
-        }
-    }
+    fun onCarProjectorFramePublished() = carProjection.onProjectorFramePublished()
 
     /** Called when the off-screen car map has finished rendering initialization. */
-    fun onCarProjectorReady() {
-        if (!carProjectionWanted) return
-        carProjector?.setVisibleArea(carViewportLeft, carViewportTop, carViewportRight, carViewportBottom)
-        carProjector?.pulse()
-        val snapshot = _state.value
-        if (snapshot.route is RouteState.Navigating) return
-        val focus = snapshot.destination ?: snapshot.selectedPlace
-        if (focus != null) {
-            zoomTo(focus.lat, focus.lon, 14)
-        } else {
-            snapshot.myPosition?.let { zoomTo(it.lat, it.lon, 13) }
-        }
-    }
+    fun onCarProjectorReady() = carProjection.onProjectorReady()
 
     /** Map renderer was just created by [OrganicMapHost]. */
     fun onRendererCreated() {
@@ -698,12 +491,6 @@ object OrganicMapsBackend {
         }
         _state.update { it.copy(rendererReady = true) }
         resumeLocationIfPossible()
-    }
-
-    @Deprecated("The renderer engine is process-wide; host recreation keeps it ready.")
-    fun onRendererDestroyed() {
-        // Intentionally does not clear rendererReady: Map.isEngineCreated() stays
-        // true after a surface is detached, and the next host reuses that engine.
     }
 
     /** Called by the host before constructing a MapView so the preferred tone is used. */
@@ -732,7 +519,7 @@ object OrganicMapsBackend {
     fun setMapTone(tone: MapTone) {
         if (_state.value.mapTone == tone) return
         _state.update { it.copy(mapTone = tone) }
-        applyMapStyle(if (carProjector != null) styleForCar(tone) else styleFor(tone))
+        applyMapStyle(if (carProjection.hasProjector) styleForCar(tone) else styleFor(tone))
         pulseCarProjector()
     }
 
@@ -772,7 +559,7 @@ object OrganicMapsBackend {
     }
 
     private fun needsBackgroundService(): Boolean =
-        locationPermissionGranted && (_state.value.isNavigating || carProjectionWanted)
+        locationPermissionGranted && (_state.value.isNavigating || carProjection.isWanted)
 
     /** Keeps location and car projection alive when the app is in the background. */
     private fun updateBackgroundService() {
@@ -815,7 +602,8 @@ object OrganicMapsBackend {
 
     /** Keeps the visible phone screen's guidance fresh between location fixes. */
     fun refreshForPoll() {
-        if (_state.value.isNavigating) refreshNavigationInfo()
+        val snapshot = _state.value
+        if (snapshot.isNavigating && !snapshot.locationActive) refreshNavigationInfo()
     }
 
     // --------------------------------------------------------------- location
@@ -835,12 +623,12 @@ object OrganicMapsBackend {
     /** The Maps UI went to the background: stop GPS unless guidance or the car needs it. */
     fun onUiHidden() {
         uiVisible = false
-        if (!_state.value.isNavigating && carProjector == null) {
+        if (!_state.value.isNavigating && !carProjection.hasProjector) {
             runCatching { organicMaps?.locationHelper?.stop() }
             _state.update { it.copy(locationActive = false, speedMps = 0f) }
         }
         updateBackgroundService()
-        if (carProjectionWanted) ensureCarProjector()
+        if (carProjection.isWanted) carProjection.ensureProjector()
     }
 
     /** The Maps UI came back to the foreground. */
@@ -902,7 +690,7 @@ object OrganicMapsBackend {
     /** Ask for one zoom when the first fix arrives. */
     fun locateWhenFixArrives() {
         pendingLocate = true
-        _state.update { it.copy(notice = "Finding your location…") }
+        _state.update { it.copy(notice = "Finding your locationâ€¦") }
         resumeLocationIfPossible()
     }
 
@@ -950,105 +738,22 @@ object OrganicMapsBackend {
 
     /** Runs an offline place search using installed Organic Maps regions. */
     fun search(query: String) {
-        runSearch(query, fromCar = false)
+        searchController.search(query)
     }
 
     /** Search requested from the projected car screen (allowed while navigating). */
     fun handleCarSearch(query: String) {
-        if (query.isBlank()) return
-        val snapshot = _state.value
-        if (snapshot.isNavigating) stopNavigation()
-        runSearch(query, fromCar = true)
-    }
-
-    private fun runSearch(query: String, fromCar: Boolean): Boolean {
-        val text = query.trim()
-        if (text.isEmpty()) return false
-        val appContext = context ?: return false
-        var snapshot = _state.value
-        if (!snapshot.backendReady) {
-            _state.update { it.copy(notice = "Maps are still loading") }
-            return false
-        }
-        if (snapshot.isNavigating) {
-            if (!fromCar) {
-                _state.update { it.copy(notice = "End navigation before searching") }
-                return false
-            }
-            stopNavigation()
-            snapshot = _state.value
-        }
-        searchTimestamp = nextTimestamp(searchTimestamp)
-        val livePosition = if (locationPermissionGranted) {
-            runCatching { organicMaps?.locationHelper?.savedLocation }.getOrNull()
-                ?.let { LatLon(it.latitude, it.longitude) }
-        } else {
-            null
-        }
-        val position = livePosition ?: snapshot.myPosition
-        // A new search replaces any planned route.
-        if (snapshot.isPlanning) cancelPlanning()
-        pendingRoute = null
-        pendingAutoStart = false
-        _state.update {
-            it.copy(
-                sheet = Sheet.None,
-                selectedPlace = null,
-                route = RouteState.None,
-                search = SearchState.Searching(text),
-                notice = null,
-            )
-        }
-        // Organic Maps ranks an everywhere search around its search viewport and
-        // falls back to that viewport's centre when the framework position is
-        // missing or off-screen. Anchor it on the user's current location so
-        // nearby matches win even if the map was last left somewhere else.
-        if (position != null) {
-            runCatching { Framework.nativeSetSearchViewport(position.lat, position.lon, SEARCH_VIEWPORT_ZOOM) }
-                .onFailure { Log.w(TAG, "Could not set search context: ${it.message}") }
-        }
-        Log.d(TAG, "Search started${if (fromCar) " (car)" else ""}: \"$text\"${if (position != null) " near ${position.lat},${position.lon}" else ""}")
-        val started = SearchEngine.INSTANCE.search(
-            appContext,
-            text,
-            false,
-            searchTimestamp,
-            position != null,
-            position?.lat ?: 0.0,
-            position?.lon ?: 0.0,
-        )
-        Log.d(TAG, "Search engine accepted \"$text\": $started")
-        if (!started) {
-            _state.update { it.copy(search = SearchState.Results(text, emptyList(), complete = true)) }
-        } else {
-            // Defensive fallback: if the engine never reports any snapshot, show
-            // the empty state instead of an endless "Searching..." page.
-            val requestId = searchTimestamp
-            mainHandler.postDelayed({
-                if (searchTimestamp == requestId && _state.value.search is SearchState.Searching) {
-                    Log.w(TAG, "Search timed out for \"$text\"")
-                    _state.update { it.copy(search = SearchState.Results(text, emptyList(), complete = true)) }
-                }
-            }, 7_000L)
-        }
-        return started
+        searchController.searchFromCar(query)
     }
 
     /** Light Car tapped a search result: select it, route from here, and start guidance. */
     fun handleCarSelectResult(index: Int) {
-        val results = _state.value.search as? SearchState.Results ?: return
-        val hit = results.hits.getOrNull(index) ?: return
-        if (_state.value.isNavigating) stopNavigation()
-        selectSearchHit(hit)
-        requestRoute(hit.place, RouteProfile.Car, autoStart = true)
+        searchController.handleCarSelectResult(index)
     }
-
-    /** @return nothing; selection and routing are published through [state]. */
 
     /** Leaves an in-progress search and returns the panel to its normal state. */
     fun clearSearch() {
-        searchTimestamp = 0L
-        _state.update { it.copy(search = SearchState.Idle) }
+        searchController.clear()
     }
 
     /** Refreshes the downloaded-region list; called when the Offline maps page opens. */
@@ -1059,23 +764,7 @@ object OrganicMapsBackend {
 
     /** Selects a result from the current search snapshot and moves the map to it. */
     fun selectSearchHit(hit: SearchHit) {
-        if (_state.value.isNavigating) return
-        if (_state.value.isPlanning) cancelPlanning()
-        pendingRoute = null
-        pendingAutoStart = false
-        runCatching { SearchEngine.INSTANCE.showResult(hit.nativeIndex) }
-            .onFailure { Log.w(TAG, "Could not show search result: ${it.message}") }
-        _state.update {
-            it.copy(
-                selectedPlace = hit.place,
-                search = SearchState.Idle,
-                route = RouteState.None,
-                sheet = Sheet.None,
-                notice = null,
-            )
-        }
-        rememberPlace(hit.place)
-        zoomTo(hit.place.lat, hit.place.lon, 15)
+        searchController.selectSearchHit(hit)
     }
 
     /** Selects a recent destination without rerunning search. */
@@ -1144,83 +833,19 @@ object OrganicMapsBackend {
     }
 
     fun clearRecents() {
-        _recentPlaces.clear()
-        persistRecents()
-        _state.update { it.copy(recents = emptyList()) }
+        val updated = placeStore.clearRecents()
+        _state.update { it.copy(recents = updated) }
     }
 
     /** Pins [place] at the top of Favorites, or removes it if it is already saved. */
     fun toggleFavorite(place: LightPlace) {
-        if (place.title.isBlank() && place.address.isBlank() && !place.hasCoordinates) return
-        val normalized = place.copy(id = place.id.ifBlank { placeId(place.lat, place.lon) })
-        val existing = _favoritePlaces.indexOfFirst { it.samePlaceAs(normalized) }
-        if (existing >= 0) {
-            _favoritePlaces.removeAt(existing)
-        } else {
-            _favoritePlaces.add(0, normalized)
-            while (_favoritePlaces.size > MAX_FAVORITES) _favoritePlaces.removeAt(_favoritePlaces.lastIndex)
-        }
-        persistFavorites()
-        _state.update { it.copy(favorites = _favoritePlaces.toList()) }
+        val updated = placeStore.toggleFavorite(place, placeId(place.lat, place.lon)) ?: return
+        _state.update { it.copy(favorites = updated) }
     }
 
     private fun rememberPlace(place: LightPlace) {
-        _recentPlaces.removeAll { it.samePlaceAs(place) }
-        _recentPlaces.add(0, place.copy(id = place.id.ifBlank { placeId(place.lat, place.lon) }))
-        while (_recentPlaces.size > MAX_RECENTS) _recentPlaces.removeAt(_recentPlaces.lastIndex)
-        persistRecents()
-        _state.update { it.copy(recents = _recentPlaces.toList()) }
-    }
-
-    private fun loadRecents() {
-        _recentPlaces.clear()
-        _recentPlaces.addAll(decodePlaces(prefs?.getString(KEY_RECENTS, null), MAX_RECENTS))
-    }
-
-    private fun loadFavorites() {
-        _favoritePlaces.clear()
-        _favoritePlaces.addAll(decodePlaces(prefs?.getString(KEY_FAVORITES, null), MAX_FAVORITES))
-    }
-
-    private fun persistRecents() {
-        prefs?.edit()?.putString(KEY_RECENTS, encodePlaces(_recentPlaces))?.apply()
-    }
-
-    private fun persistFavorites() {
-        prefs?.edit()?.putString(KEY_FAVORITES, encodePlaces(_favoritePlaces))?.apply()
-    }
-
-    private fun encodePlaces(places: List<LightPlace>): String =
-        places.joinToString("\n") { place ->
-            listOf(place.title, place.subtitle, place.address, place.lat.toString(), place.lon.toString(), place.id)
-                .joinToString("|") { value ->
-                    Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                }
-        }
-
-    private fun decodePlaces(raw: String?, limit: Int): List<LightPlace> {
-        if (raw.isNullOrBlank() || limit <= 0) return emptyList()
-        val places = ArrayList<LightPlace>()
-        for (line in raw.lineSequence()) {
-            if (places.size >= limit) break
-            if (line.isBlank()) continue
-            val fields = line.split("|").map { encoded ->
-                runCatching { String(Base64.decode(encoded, Base64.NO_WRAP), Charsets.UTF_8) }.getOrNull()
-            }
-            if (fields.size >= 6 && fields.all { it != null }) {
-                val lat = fields[3]!!.toDoubleOrNull() ?: continue
-                val lon = fields[4]!!.toDoubleOrNull() ?: continue
-                places += LightPlace(
-                    id = fields[5]!!,
-                    title = fields[0]!!,
-                    subtitle = fields[1]!!,
-                    address = fields[2]!!,
-                    lat = lat,
-                    lon = lon,
-                )
-            }
-        }
-        return places
+        val updated = placeStore.remember(place, placeId(place.lat, place.lon))
+        _state.update { it.copy(recents = updated) }
     }
 
     // ------------------------------------------------------------------ route
@@ -1250,7 +875,7 @@ object OrganicMapsBackend {
                 it.copy(
                     selectedPlace = destination,
                     sheet = Sheet.None,
-                    notice = "Finding your location…",
+                    notice = "Finding your locationâ€¦",
                 )
             }
             resumeLocationIfPossible()
@@ -1259,51 +884,13 @@ object OrganicMapsBackend {
         prepareRoute(destination, profile, autoStart)
     }
 
-    /**
-     * Drops the bookkeeping for the current probe attempt. Callers that are
-     * interrupting a probe keep [nativeProbeActive] set while talking to the
-     * controller so its transient NAVIGATION cancel callback is ignored.
-     */
-    private fun invalidateProbeState() {
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeCumulative = DoubleArray(0)
-        probeIndices = IntArray(0)
-        probeSteps = mutableListOf()
-        pendingProbePoints = emptyList()
-        pendingProbeCacheKey = null
-    }
-
-    /** Feeds the user's real fix back into the native pipeline after simulated probe points. */
-    private fun restoreRealPositionAfterProbe() {
-        val realPosition = _state.value.myPosition ?: return
-        val restoreTime = maxOf(
-            System.currentTimeMillis(),
-            probeBaseTime + (probeIndex - 1).coerceAtLeast(0).toLong() * PROBE_STEP_MS,
-        ) + 1L
-        runCatching {
-            LocationState.nativeLocationUpdatedForSimulation(
-                restoreTime,
-                realPosition.lat,
-                realPosition.lon,
-                5.0f,
-                0.0,
-                -1f,
-                0f,
-                0f,
-            )
-        }
-    }
-
     private fun prepareRoute(destination: LightPlace, profile: RouteProfile, autoStart: Boolean) {
         val position = _state.value.myPosition ?: return
-        val interruptedProbe = nativeProbeActive
+        val interruptedProbe = stepProbe.isActive
         currentRouteProfile = profile
         pendingAutoStart = autoStart && profile != RouteProfile.Transit
         routeGeneration += 1
-        probedRouteGeneration = -1
-        probedRouteSteps = emptyList()
-        invalidateProbeState()
+        stepProbe.resetRoute()
         val start = MapObject.createMapObject(
             MapObject.MY_POSITION,
             "My location",
@@ -1336,11 +923,11 @@ object OrganicMapsBackend {
             RoutingController.get().prepare(start, end, routerFor(profile))
         }
         if (interruptedProbe) {
-            // prepare() cancelled the probe's temporary navigation while the
-            // flag above was still set, so its cancel callback was ignored.
+            // prepare() cancelled the probe's temporary navigation while its
+            // active guard was still set, so its cancel callback was ignored.
             // Release the probe and put the real fix back for the new route.
-            nativeProbeActive = false
-            restoreRealPositionAfterProbe()
+            stepProbe.deactivate()
+            stepProbe.restoreRealPosition()
             resumeLocationAfterProbe()
         }
         prepared.onFailure { error ->
@@ -1363,19 +950,17 @@ object OrganicMapsBackend {
     private fun cancelPlanning() {
         pendingRoute = null
         pendingAutoStart = false
-        if (!nativeProbeActive) {
+        if (!stepProbe.isActive) {
             runCatching { RoutingController.get().cancel() }
             return
         }
         routeGeneration += 1
-        probedRouteGeneration = -1
-        probedRouteSteps = emptyList()
-        invalidateProbeState()
-        // Keep nativeProbeActive set through cancel() so the probe's temporary
-        // NAVIGATION session does not report a user-visible cancellation.
+        stepProbe.resetRoute()
+        // Keep the probe active through cancel() so its temporary NAVIGATION
+        // session does not report a user-visible cancellation.
         runCatching { RoutingController.get().cancel() }
-        nativeProbeActive = false
-        restoreRealPositionAfterProbe()
+        stepProbe.deactivate()
+        stepProbe.restoreRealPosition()
         resumeLocationAfterProbe()
     }
 
@@ -1383,17 +968,15 @@ object OrganicMapsBackend {
         pendingRoute = null
         pendingAutoStart = false
         routeGeneration += 1
-        val wasProbing = nativeProbeActive
-        probedRouteGeneration = -1
-        probedRouteSteps = emptyList()
-        invalidateProbeState()
+        val wasProbing = stepProbe.isActive
+        stepProbe.resetRoute()
         runCatching { RoutingController.get().cancel() }
         if (wasProbing) {
-            nativeProbeActive = false
-            restoreRealPositionAfterProbe()
+            stepProbe.deactivate()
+            stepProbe.restoreRealPosition()
             resumeLocationAfterProbe()
         } else {
-            nativeProbeActive = false
+            stepProbe.deactivate()
         }
         stopVoiceGuidance()
         _state.update {
@@ -1420,16 +1003,14 @@ object OrganicMapsBackend {
         val route = _state.value.route as? RouteState.Planning ?: return
         if (route.profile == profile) return
         currentRouteProfile = profile
-        if (nativeProbeActive) {
+        if (stepProbe.isActive) {
             // The controller is temporarily navigating for the probe; a new
             // prepare() cleanly cancels it and builds the new profile's route.
             prepareRoute(route.destination, profile, autoStart = pendingAutoStart)
             return
         }
         routeGeneration += 1
-        probedRouteGeneration = -1
-        probedRouteSteps = emptyList()
-        invalidateProbeState()
+        stepProbe.resetRoute()
         _state.update {
             it.copy(
                 route = route.copy(
@@ -1497,12 +1078,9 @@ object OrganicMapsBackend {
                 notice = notice,
             )
         }
-        carProjector?.setNavigating(false)
-        if (carProjector != null) {
-            if (carProjectionWanted) carProjector?.setActive(true) else stopCarProjectorNow()
-        }
+        carProjection.onNavigationEnded()
         updateBackgroundService()
-        if (!uiVisible && carProjector == null && !carProjectionWanted) {
+        if (!uiVisible && !carProjection.hasProjector && !carProjection.isWanted) {
             runCatching { organicMaps?.locationHelper?.stop() }
             _state.update { it.copy(locationActive = false, speedMps = 0f) }
         }
@@ -1535,7 +1113,7 @@ object OrganicMapsBackend {
                         summary = summary,
                         message = "",
                         missingMaps = emptyList(),
-                        steps = if (isTransit) emptyList() else probedRouteSteps,
+                        steps = if (isTransit) emptyList() else stepProbe.routeSteps,
                         transitLegs = transitLegs,
                     ),
                     notice = null,
@@ -1557,186 +1135,6 @@ object OrganicMapsBackend {
         }
     }
 
-    /**
-     * Briefly walks a freshly built route through the native router to read
-     * every turn instruction (including street names) for the full steps list,
-     * then returns the controller to planning and lets it rebuild the same
-     * route before the UI is told the route is ready. The host callback is
-     * suppressed while this probe is running, so it is invisible to the UI.
-     */
-    private fun startNativeStepProbe(token: Int) {
-        if (token != routeGeneration || probedRouteGeneration == token) return
-        val route = _state.value.route as? RouteState.Planning ?: return
-        val points = pendingProbePoints.ifEmpty { readProbePoints() }
-        pendingProbePoints = emptyList()
-        if (!Map.isEngineCreated() || points.size < 2) {
-            pendingProbeCacheKey = null
-            completeProbeWithoutSteps(token)
-            return
-        }
-        nativeProbeActive = true
-        pauseLocationForProbe()
-        val controller = RoutingController.get()
-        val started = runCatching {
-            controller.start()
-            controller.isNavigating
-        }.getOrDefault(false)
-        val initial = if (started) {
-            runCatching { Framework.nativeGetRouteFollowingInfo() }.getOrNull()
-        } else null
-        if (!started || initial == null) {
-            nativeProbeActive = false
-            pendingProbeCacheKey = null
-            runCatching { controller.resetToPlanningStateIfNavigating() }
-            resumeLocationAfterProbe()
-            completeProbeWithoutSteps(token)
-            return
-        }
-        probeGeneration = token
-        probeProfile = route.profile
-        probePoints = points
-        probeCumulative = RouteProbeSampler.cumulativeDistances(points)
-        probeIndices = RouteProbeSampler.selectProbeIndices(points, probeCumulative)
-        probeStartedAtMs = System.currentTimeMillis()
-        Log.d(TAG, "Native step probe: ${probeIndices.size}/${points.size} samples")
-        probeIndex = 0
-        probeSteps = mutableListOf()
-        probeLegStartMeters = 0.0
-        probeCurrentTitle = instructionTitle(initial, route.profile)
-        probeCurrentManeuver = maneuverFor(initial, route.profile)
-        probeCurrentSignature = instructionSignature(initial, probeCurrentTitle)
-        probeLastInfo = initial
-        probeLastInfoCum = 0.0
-        probeBaseTime = System.currentTimeMillis() - (probeIndices.size + 1L) * PROBE_STEP_MS
-        probeStep(token)
-    }
-
-    /**
-     * One probe tick: read the guidance produced for the previously injected
-     * point, then inject the next point and yield briefly. Yielding is required
-     * because the native location extrapolator delivers updates to the GUI
-     * thread; the real GPS provider is paused for the duration so its fixes
-     * cannot interleave and reset route matching.
-     */
-    private fun probeStep(token: Int) {
-        if (token != probeGeneration || token != routeGeneration || !nativeProbeActive) return
-        val points = probePoints
-        val indices = probeIndices
-        if (points.isEmpty() || indices.isEmpty()) {
-            finishNativeStepProbe(token, probeSteps.toList())
-            return
-        }
-        val imperial = usesImperialUnits(Locale.getDefault())
-        if (probeIndex > 0) {
-            val observedIndex = indices[probeIndex - 1]
-            val observedCum = probeCumulative[observedIndex]
-            val info = runCatching { Framework.nativeGetRouteFollowingInfo() }.getOrNull()
-            if (info != null) {
-                val title = instructionTitle(info, probeProfile)
-                val signature = instructionSignature(info, title)
-                if (signature != probeCurrentSignature) {
-                    val previousCum = probeLastInfoCum
-                    val remaining = distanceToMeters(probeLastInfo?.distToTurn)
-                    val turnCum = if (observedIndex > 0 && remaining != null) {
-                        (previousCum + remaining).coerceIn(previousCum, observedCum)
-                    } else {
-                        observedCum
-                    }
-                    val leg = (turnCum - probeLegStartMeters).coerceAtLeast(0.0)
-                    if (probeCurrentTitle.isNotBlank() && !isArrivalTitle(probeCurrentTitle)) {
-                        probeSteps += RouteInstruction(
-                            title = probeCurrentTitle,
-                            detail = "in ${formatDistanceMeters(leg, imperial)}",
-                            maneuver = probeCurrentManeuver,
-                        )
-                    }
-                    probeLegStartMeters = turnCum
-                    probeCurrentTitle = title
-                    probeCurrentManeuver = maneuverFor(info, probeProfile)
-                    probeCurrentSignature = signature
-                    if (isArrivedInfo(info, probeProfile)) {
-                        probeLastInfo = info
-                        probeLastInfoCum = observedCum
-                        finishNativeStepProbe(token, probeSteps.toList())
-                        return
-                    }
-                }
-                probeLastInfo = info
-                probeLastInfoCum = observedCum
-            }
-        }
-        if (probeIndex >= indices.size) {
-            val total = probeCumulative.lastOrNull() ?: 0.0
-            val leg = (total - probeLegStartMeters).coerceAtLeast(0.0)
-            if (probeCurrentTitle.isNotBlank() && !isArrivalTitle(probeCurrentTitle)) {
-                probeSteps += RouteInstruction(
-                    title = probeCurrentTitle,
-                    detail = "in ${formatDistanceMeters(leg, imperial)}",
-                    maneuver = probeCurrentManeuver,
-                )
-            }
-            finishNativeStepProbe(token, probeSteps.toList())
-            return
-        }
-        val cursor = probeIndex
-        val originalIndex = indices[cursor]
-        val point = points[originalIndex]
-        val bearing = if (originalIndex < points.lastIndex) {
-            RouteProbeSampler.bearingDegrees(point, points[originalIndex + 1])
-        } else {
-            0f
-        }
-        val speed = if (cursor > 0) {
-            val previousOriginal = indices[cursor - 1]
-            (probeCumulative[originalIndex] - probeCumulative[previousOriginal])
-                .toFloat()
-                .coerceIn(0f, 60f)
-        } else {
-            0f
-        }
-        val injected = runCatching {
-            LocationState.nativeLocationUpdatedForSimulation(
-                probeBaseTime + cursor * PROBE_STEP_MS,
-                point.lat,
-                point.lon,
-                2.0f,
-                0.0,
-                -1f,
-                speed,
-                bearing,
-            )
-        }.isSuccess
-        if (!injected) {
-            Log.w(TAG, "Native step probe failed while injecting point $originalIndex")
-            finishNativeStepProbe(token, probeSteps.toList())
-            return
-        }
-        probeIndex++
-        mainHandler.postDelayed({ probeStep(token) }, PROBE_STEP_DELAY_MS)
-    }
-
-    /** Reads the deduplicated route geometry used to plan probe samples. */
-    private fun readProbePoints(): List<RoutePoint> {
-        if (!Map.isEngineCreated()) return emptyList()
-        val raw = runCatching { Framework.nativeGetRouteJunctionPoints(1_000_000_000.0) }.getOrNull()
-        return dedupeJunctions(raw)
-    }
-
-    private fun probeCacheKey(profile: RouteProfile, destination: String, points: List<RoutePoint>): ProbeCacheKey {
-        var hash = 1_125_899_906_842_597L
-        for (point in points) {
-            hash = 31L * hash + point.lat.toRawBits()
-            hash = 31L * hash + point.lon.toRawBits()
-        }
-        return ProbeCacheKey(profile, destination, points.size, hash)
-    }
-
-    private fun cacheProbedSteps(key: ProbeCacheKey?, steps: List<RouteInstruction>) {
-        if (key == null || steps.isEmpty()) return
-        if (probeCache.size >= MAX_PROBE_CACHE_ENTRIES) probeCache.clear()
-        probeCache[key] = steps
-    }
-
     private fun pauseLocationForProbe() {
         runCatching { organicMaps?.locationHelper?.stop() }
     }
@@ -1744,120 +1142,6 @@ object OrganicMapsBackend {
     private fun resumeLocationAfterProbe() {
         if (locationPermissionGranted) resumeLocationIfPossible()
     }
-
-    private fun finishNativeStepProbe(token: Int, turnSteps: List<RouteInstruction>) {
-        val probeSampleCount = probeIndices.size
-        val lastProbeTime = if (probeSampleCount == 0) {
-            System.currentTimeMillis()
-        } else {
-            probeBaseTime + (probeSampleCount - 1).toLong() * PROBE_STEP_MS
-        }
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeCumulative = DoubleArray(0)
-        probeIndices = IntArray(0)
-        if (token != routeGeneration) {
-            pendingProbeCacheKey = null
-            nativeProbeActive = false
-            resumeLocationAfterProbe()
-            return
-        }
-        val route = _state.value.route as? RouteState.Planning
-        if (route == null) {
-            pendingProbeCacheKey = null
-            nativeProbeActive = false
-            runCatching { RoutingController.get().cancel() }
-            resumeLocationAfterProbe()
-            return
-        }
-        val capturedSteps = if (turnSteps.isEmpty()) {
-            emptyList()
-        } else {
-            turnSteps + RouteInstruction(
-                title = "Arrive at ${route.destination.title}",
-                detail = "Destination reached",
-                maneuver = RouteManeuver.Arrival,
-            )
-        }
-        probedRouteSteps = capturedSteps
-        probedRouteGeneration = token
-        cacheProbedSteps(pendingProbeCacheKey, capturedSteps)
-        pendingProbeCacheKey = null
-        Log.d(TAG, "Native step probe finished in ${System.currentTimeMillis() - probeStartedAtMs}ms (${capturedSteps.size} steps)")
-        val realPosition = _state.value.myPosition
-        if (realPosition != null) {
-            runCatching {
-                LocationState.nativeLocationUpdatedForSimulation(
-                    maxOf(System.currentTimeMillis(), lastProbeTime) + 1L,
-                    realPosition.lat,
-                    realPosition.lon,
-                    5.0f,
-                    0.0,
-                    -1f,
-                    0f,
-                    0f,
-                )
-            }
-        }
-        // Give the extrapolator's GUI task time to restore the native
-        // My Position mark before the controller rebuilds the route, so the
-        // "My location" start marker matches the user's real position again.
-        mainHandler.postDelayed({
-            if (token != routeGeneration) {
-                // A newer route may already be probing; only release this
-                // probe's own state and never restart GPS under a new probe.
-                if (probeGeneration == -1 && nativeProbeActive) {
-                    nativeProbeActive = false
-                    resumeLocationAfterProbe()
-                }
-                return@postDelayed
-            }
-            val reset = runCatching {
-                RoutingController.get().resetToPlanningStateIfNavigating()
-            }.getOrDefault(false)
-            nativeProbeActive = false
-            resumeLocationAfterProbe()
-            if (!reset) {
-                val controller = RoutingController.get()
-                val busy = runCatching { controller.isBuilding || controller.isNavigating }.getOrDefault(false)
-                if (!busy) publishBuiltRoute(token)
-            }
-        }, PROBE_RESET_DELAY_MS)
-    }
-
-    private fun completeProbeWithoutSteps(token: Int) {
-        if (token != routeGeneration) return
-        probeGeneration = -1
-        probePoints = emptyList()
-        probeCumulative = DoubleArray(0)
-        probeIndices = IntArray(0)
-        pendingProbeCacheKey = null
-        nativeProbeActive = false
-        probedRouteGeneration = token
-        probedRouteSteps = emptyList()
-        val controller = RoutingController.get()
-        val busy = runCatching { controller.isBuilding || controller.isNavigating }.getOrDefault(false)
-        if (!busy) mainHandler.post { publishBuiltRoute(token) }
-        resumeLocationAfterProbe()
-    }
-
-    private fun dedupeJunctions(raw: Array<JunctionInfo>?): List<RoutePoint> {
-        if (raw == null) return emptyList()
-        val result = ArrayList<RoutePoint>(raw.size)
-        for (point in raw) {
-            val last = result.lastOrNull()
-            if (last == null || last.lat != point.mLat || last.lon != point.mLon) {
-                result += RoutePoint(point.mLat, point.mLon)
-            }
-        }
-        return result
-    }
-
-    private fun instructionSignature(info: RoutingInfo, title: String): String =
-        "$title|${info.exitNum}"
-
-    private fun isArrivalTitle(title: String): Boolean =
-        title.contains("arriv", ignoreCase = true)
 
     private fun refreshNavigationInfo() {
         val snapshot = _state.value
@@ -1874,7 +1158,7 @@ object OrganicMapsBackend {
         val summary = info?.let {
             RouteSummary(distanceToMeters(it.distToTarget) ?: 0.0, it.totalTimeInSeconds)
         } ?: route.summary
-        val guidance = info?.let { guidanceFor(it, route.profile) }
+        val guidance = info?.let { RouteGuidance.guidanceFor(it, route.profile) }
         val next = if (route.profile == RouteProfile.Car) guidance?.second else null
         val limit = info?.speedLimitMps?.takeIf { it > 0.0 }?.toFloat() ?: -1f
         val updated = route.copy(instruction = guidance?.first, nextInstruction = next, summary = summary)
@@ -1972,114 +1256,6 @@ object OrganicMapsBackend {
         TransitStepType.AIR_SERVICE -> TransitLegMode.AirService
         TransitStepType.WATER_SERVICE -> TransitLegMode.WaterService
         else -> TransitLegMode.Other
-    }
-
-    private fun instructionTitle(info: RoutingInfo, profile: RouteProfile): String {
-        val lead: String
-        val exit: Int = info.exitNum
-        if (profile == RouteProfile.Walk) {
-            lead = when (info.pedestrianDirection) {
-                PedestrianDirection.NoTurn, PedestrianDirection.GoStraight -> "Continue straight"
-                PedestrianDirection.TurnLeft -> "Turn left"
-                PedestrianDirection.TurnRight -> "Turn right"
-                PedestrianDirection.ReachedYourDestination -> "You have arrived"
-            }
-        } else {
-            lead = carDirectionLabel(info.carDirection, exit)
-        }
-        val street = info.nextStreet?.trim().orEmpty()
-        val arrived = isArrivedInfo(info, profile)
-        return when {
-            arrived -> "You have arrived"
-            street.isNotEmpty() && !lead.startsWith("Enter ") && !lead.startsWith("Exit ") && !lead.startsWith("Stay ") ->
-                "$lead onto $street"
-            street.isNotEmpty() -> "$lead toward $street"
-            else -> lead
-        }
-    }
-
-    private fun isArrivedInfo(info: RoutingInfo, profile: RouteProfile): Boolean =
-        if (profile == RouteProfile.Walk) {
-            info.pedestrianDirection == PedestrianDirection.ReachedYourDestination
-        } else {
-            info.carDirection == CarDirection.ReachedYourDestination
-        }
-
-    private fun guidanceFor(info: RoutingInfo, profile: RouteProfile): Pair<RouteInstruction, RouteInstruction?> {
-        val imperial = usesImperialUnits(Locale.getDefault())
-        val arrived = isArrivedInfo(info, profile)
-        val title = instructionTitle(info, profile)
-        val distance = distanceToMeters(info.distToTurn) ?: -1.0
-        val detail = when {
-            arrived -> "Destination reached"
-            distance >= 0 -> "in ${formatDistanceMeters(distance, imperial)}"
-            else -> info.currentStreet.orEmpty()
-        }
-        val primary = RouteInstruction(title, detail, maneuverFor(info, profile))
-        val next = if (info.hasNextNextTurn()) {
-            val nextLead = carDirectionLabel(info.nextCarDirection, info.exitNum)
-            val nextStreet = info.nextNextStreet?.trim().orEmpty()
-            val nextTitle = if (nextStreet.isNotEmpty()) "$nextLead onto $nextStreet" else nextLead
-            RouteInstruction(nextTitle, "", carManeuver(info.nextCarDirection))
-        } else null
-        return primary to next
-    }
-
-    private fun maneuverFor(info: RoutingInfo, profile: RouteProfile): RouteManeuver =
-        if (profile == RouteProfile.Walk) {
-            pedestrianManeuver(info.pedestrianDirection)
-        } else {
-            carManeuver(info.carDirection)
-        }
-
-    private fun carManeuver(direction: CarDirection): RouteManeuver = when (direction) {
-        CarDirection.NoTurn,
-        CarDirection.GoStraight,
-        CarDirection.StartAtEndOfStreet,
-        -> RouteManeuver.Straight
-        CarDirection.TurnRight -> RouteManeuver.Right
-        CarDirection.TurnSharpRight -> RouteManeuver.SharpRight
-        CarDirection.TurnSlightRight -> RouteManeuver.SlightRight
-        CarDirection.TurnLeft -> RouteManeuver.Left
-        CarDirection.TurnSharpLeft -> RouteManeuver.SharpLeft
-        CarDirection.TurnSlightLeft -> RouteManeuver.SlightLeft
-        CarDirection.UTurnLeft -> RouteManeuver.UTurnLeft
-        CarDirection.UTurnRight -> RouteManeuver.UTurnRight
-        CarDirection.EnterRoundAbout,
-        CarDirection.LeaveRoundAbout,
-        CarDirection.StayOnRoundAbout,
-        -> RouteManeuver.Roundabout
-        CarDirection.ReachedYourDestination -> RouteManeuver.Arrival
-        CarDirection.ExitHighwayToLeft -> RouteManeuver.SlightLeft
-        CarDirection.ExitHighwayToRight -> RouteManeuver.SlightRight
-    }
-
-    private fun pedestrianManeuver(direction: PedestrianDirection): RouteManeuver = when (direction) {
-        PedestrianDirection.NoTurn,
-        PedestrianDirection.GoStraight,
-        -> RouteManeuver.Straight
-        PedestrianDirection.TurnLeft -> RouteManeuver.Left
-        PedestrianDirection.TurnRight -> RouteManeuver.Right
-        PedestrianDirection.ReachedYourDestination -> RouteManeuver.Arrival
-    }
-
-    private fun carDirectionLabel(direction: CarDirection, exitNum: Int): String = when (direction) {
-        CarDirection.NoTurn -> "Continue"
-        CarDirection.GoStraight -> "Continue straight"
-        CarDirection.TurnRight -> "Turn right"
-        CarDirection.TurnSharpRight -> "Sharp right"
-        CarDirection.TurnSlightRight -> "Slight right"
-        CarDirection.TurnLeft -> "Turn left"
-        CarDirection.TurnSharpLeft -> "Sharp left"
-        CarDirection.TurnSlightLeft -> "Slight left"
-        CarDirection.UTurnLeft, CarDirection.UTurnRight -> "Make a U-turn"
-        CarDirection.EnterRoundAbout -> "Enter the roundabout"
-        CarDirection.LeaveRoundAbout -> if (exitNum > 0) "Exit the roundabout at exit $exitNum" else "Exit the roundabout"
-        CarDirection.StayOnRoundAbout -> "Stay on the roundabout"
-        CarDirection.StartAtEndOfStreet -> "Continue"
-        CarDirection.ReachedYourDestination -> "You have arrived"
-        CarDirection.ExitHighwayToLeft -> "Exit left"
-        CarDirection.ExitHighwayToRight -> "Exit right"
     }
 
     private fun describeRouteError(code: Int, missing: List<String>): String = when (code) {
@@ -2240,16 +1416,20 @@ object OrganicMapsBackend {
      * action is pure ([planCarAction]) and shared with the host unit tests.
      */
     fun handleCarCommand(command: String, itemIndex: Int = -1) {
+        if (command !in CarProtocolCommands.supported) {
+            Log.w(TAG, "Ignoring unsupported Light Car command: ${command.take(48)}")
+            return
+        }
         when (command) {
-            "project_start" -> {
+            CarProtocolCommands.PROJECT_START -> {
                 startCarProjection()
                 return
             }
-            "project_stop" -> {
+            CarProtocolCommands.PROJECT_STOP -> {
                 stopCarProjection()
                 return
             }
-            "select_result" -> {
+            CarProtocolCommands.SELECT_RESULT -> {
                 handleCarSelectResult(itemIndex)
                 return
             }
@@ -2264,16 +1444,8 @@ object OrganicMapsBackend {
     }
 
     private fun cycleRecent(delta: Int, autoStart: Boolean) {
-        val recents = _state.value.recents
-        if (recents.isEmpty()) return
-        val current = _state.value.selectedPlace
-        val index = current?.let { place -> recents.indexOfFirst { it.samePlaceAs(place) } } ?: -1
-        val nextIndex = if (index < 0) {
-            if (delta >= 0) 0 else recents.lastIndex
-        } else {
-            ((index + delta) % recents.size + recents.size) % recents.size
-        }
-        val place = recents[nextIndex]
+        val snapshot = _state.value
+        val place = PlaceCollections.nextRecent(snapshot.selectedPlace, snapshot.recents, delta) ?: return
         _state.update { it.copy(selectedPlace = place, sheet = Sheet.None, search = SearchState.Idle, notice = null) }
         zoomTo(place.lat, place.lon, 15)
         if (_state.value.myPosition != null) {
@@ -2282,25 +1454,6 @@ object OrganicMapsBackend {
     }
 
     // ---------------------------------------------------------------- helpers
-
-    private fun SearchResult.toLightPlace(title: String, index: Int): LightPlace {
-        val desc = this.description
-        val subtitle = desc?.localizedFeatureType.orEmpty().trim()
-        val region = desc?.region.orEmpty().trim()
-        val distance = distanceToMeters(desc?.distance)
-        return LightPlace(
-            id = placeId(lat, lon),
-            title = title.ifBlank { subtitle.ifBlank { "Search result ${index + 1}" } },
-            subtitle = subtitle,
-            address = region,
-            lat = lat,
-            lon = lon,
-            distanceMeters = distance,
-        )
-    }
-
-    private fun placeId(lat: Double, lon: Double): String =
-        String.format(Locale.US, "%.5f,%.5f", lat, lon)
 
     private fun nextTimestamp(previous: Long): Long {
         val candidate = System.nanoTime()

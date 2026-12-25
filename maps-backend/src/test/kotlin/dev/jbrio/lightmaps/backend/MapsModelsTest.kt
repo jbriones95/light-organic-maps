@@ -168,4 +168,21 @@ class MapsModelsTest {
         assertTrue(failed.backendError != null)
         assertIs<CarAction.None>(planCarAction(failed, CarProtocolCommands.NEXT))
     }
+
+    @Test
+    fun `supported command set covers all navigation endpoint commands`() {
+        assertEquals(
+            setOf(
+                "toggle",
+                "play",
+                "pause",
+                "next",
+                "previous",
+                "select_result",
+                "project_start",
+                "project_stop",
+            ),
+            CarProtocolCommands.supported,
+        )
+    }
 }
