@@ -12,6 +12,10 @@ and what must be checked before upgrading either dependency.
   manifest generation for the exported `LightCarAppService`, the Messenger
   protocol classes, projected-audio support and the shared icons used by
   Light Car.
+- `map_viewport` keeps its original video-frame fields and adds optional
+  `map_frame_left`/`map_frame_top`/`map_frame_right`/`map_frame_bottom` fields
+  in the map image frame, so hosts can account for their center crop without
+  breaking older map apps.
 - `LightCarCallerPolicy` restricts protocol messages to Light Car
   (`dev.jbrio.lightcar`). The development signing key is public, so package UID
   is the trust check rather than a signature permission.

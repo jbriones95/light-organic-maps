@@ -102,7 +102,10 @@ screen.
 surface into an off-screen `ImageReader` at 960x540 (same logical layout as
 1280x720 at 160 dpi) and publishes JPEG frames while Light Car's map page is
 open. It sends the visible map rectangle to the engine so the route and vehicle
-arrow stay clear of the guidance band and bottom bar. The
+arrow stay clear of the guidance band and bottom bar. Light Car also sends the
+same rectangle in the 960x540 map-frame coordinates after its center crop, so
+the visible area lines up on non-16:9 and inset head-unit layouts; older hosts
+fall back to the video-frame rectangle. The
 `Presentation`/`VirtualDisplay` path is tried first, with a direct `Map` surface
 fallback when needed. The phone and car map surfaces attach at their final
 laid-out size, and the projector waits for renderer initialization before
@@ -115,10 +118,12 @@ frames skip JPEG encoding, frame publishing and revision increments. Navigation
 and gestures target 200 ms or less (5 fps at the display refresh), live location
 following targets 250 ms, and a static map drops to a 1 s keep-alive before
 pausing the native renderer; movement, gestures or route changes resume it. The
-latest frame is kept outside the main UI state, and Light Car's state replies are
-marshalled on a reply thread. When the client sends its known `map_revision`,
-unchanged bytes are omitted from the reply. Unbinding Light Car stops the
-projector and foreground service when navigation is not active.
+latest frame and publication counter are thread-safe, and projector teardown
+waits for the encoder off the main thread. The latest frame is kept outside the
+main UI state, and Light Car's state replies are marshalled on a reply thread.
+When the client sends its known `map_revision`, unchanged bytes are omitted from
+the reply. Unbinding Light Car stops the projector and foreground service when
+navigation is not active.
 
 ### Organic Maps integration
 
@@ -155,13 +160,16 @@ Organic Maps.
 | `next` / `previous` | Cycle recent destinations when not navigating |
 | `map_scroll` / `map_scale` | Pan or pinch-zoom the map |
 | `map_locate` | Recenter or cycle location mode |
-| `map_viewport` | Set the visible map rectangle from the car layout |
+| `map_viewport` | Set the visible map rectangle from the car layout (optional `map_frame_*` fields account for the car's crop) |
 
 Map frame fields (`map_image`, `map_revision`, `map_mime`, `speed_mps`,
 `speed_limit_mps`), guidance text (`title`, `subtitle`, `album`) and the
 structured turn direction (`maneuver`) are described in the Light Car protocol
 documentation. State requests and commands may include `map_known_revision`;
 when it matches `map_revision`, the reply omits the unchanged `map_image` bytes.
+`map_viewport` keeps the original `map_left`/`map_top`/`map_right`/
+`map_bottom` video-frame fields and adds optional `map_frame_left`/
+`map_frame_top`/`map_frame_right`/`map_frame_bottom` in the map image frame.
 The endpoint accepts protocol messages only from the Light Car package
 (`dev.jbrio.lightcar`); other UIDs are ignored and logged.
 
@@ -182,6 +190,9 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 # Debug APK
 .\gradlew.bat :tool:assembleDebug
 ```
+
+Debug APKs are installed with `adb install -r`. The build has no network APK
+upload task; releases are built and verified only in GitHub Actions.
 
 The APK is written under `tool/build/outputs/apk/`. It is large because it
 contains the Organic Maps engine for two ABIs, the world maps and the Light
@@ -204,8 +215,10 @@ release tag matches `versionName` before publishing.
 - Search, routing and rendering run on-device through Organic Maps.
 - Network access is used by Organic Maps for region downloads, map updates and
   A-GPS when allowed.
-- Recents and favorites are stored in the tool's private preferences. Favorites
+- Recents and favorites are stored in the tool's private preferences,
+  excluded from Android cloud backup and device-to-device transfer. Favorites
   stay pinned at the top of Recents & favorites, and Clear only clears recents.
+- Logs omit search text, coordinates and guidance instructions.
 - Location access is requested through Light's permission prompt and is
   optional. A persistent notification is shown while navigation or the Light
   Car map projection is active.

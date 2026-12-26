@@ -10,14 +10,14 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 .\gradlew.bat :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 203 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 204 tests, 0 failures or errors.
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
 | `MapsModelsTest` (`maps-backend`) | 17 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning including the supported command set |
 | `MapsStateSplitTest` (`maps-backend`) | 4 | Narrow snapshot slices carry their fields, and location, guidance, preference or projection updates leave unrelated slices unchanged |
 | `CarMapPacingTest` (`maps-backend`) | 5 | Navigation, gesture, live-follow and idle frame pacing, pulse deadlines, and the idle-pause grace period for projected map frames |
-| `CarMapInputPolicyTest` (`maps-backend`) | 2 | Bounds and non-finite checks for Light Car map scroll and scale input |
+| `CarMapInputPolicyTest` (`maps-backend`) | 3 | Bounds, non-finite checks and minimum-size checks for Light Car map scroll, scale and viewport input |
 | `PlaceCodecTest` (`maps-backend`) | 5 | Versioned favorites/recents encode/decode, arbitrary text, limits, legacy unversioned data, corrupt lines and empty places |
 | `PlaceCollectionsTest` (`maps-backend`) | 4 | Favorite toggle/trim, recent ordering/deduplication and recent cycling |
 | `PlaceStoreTest` (`maps-backend`) | 4 | Favorites/recents persistence, reload, limits, recents-only clear and legacy storage upgrade |
@@ -66,7 +66,23 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   connected, with no `Rejected Light Car message` logs. The service record
   showed caller `dev.jbrio.lightcar` (uid 10175).
 - The 0.1.4 debug build (versionCode 5) was installed on LP3; About shows
-  `Version 0.1.4` and Light Car rebound to the updated service.
+  `Version 0.1.4` and Light Car rebound to the updated service. These audit
+  changes were verified with JVM tests and lint; no new device build was made.
+- Audit fixes: projected frame publication uses an atomic counter, renderer
+  readiness time is shared safely with the frame worker, and encoder teardown
+  joins off the main thread. `map_viewport` accepts optional map-frame
+  coordinates and validates them; older hosts still use the video-frame fields.
+  Search text, coordinates and guidance text are no longer logged. The merged
+  manifest has `allowBackup="false"` with explicit extraction rules excluding
+  shared preferences. The trust-all network APK upload task was removed;
+  debug installs use `adb install -r`.
+- Companion Light Car patch: its map destination crop and viewport use one
+  center-crop geometry, fixing a horizontal stretch and aligning the optional
+  map-frame viewport on wide, tall and inset layouts. `ProjectedMapInputTest`
+  covers the crop mapping and `CarAppRegistryTest` covers the eight-field
+  viewport command. It was verified with the `sdk:client` and `tool` unit
+  tests in a clean detached worktree at `26ef691`; the main Light Car working
+  tree had unrelated in-progress edits and was left uncommitted.
 - Device UI smoke on LP3: the home form, mode page (selected Transit and
   Walking, then restored Driving), Settings, Map tone page and Map page all
   opened and returned normally, with no crash-buffer entries.
@@ -76,9 +92,10 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   Light Car polling; they are not the projected-map acceptance measurement.
 - Not yet verified: live projected frames, parked idle-pause CPU, follow and
   navigation frame cadence, and car search/select/step-probe on a Light Car
-  map page or head unit. On-device recomposition counters were not captured;
-  use Compose Layout Inspector or a temporary counter if profiling again.
-  Release builds are produced by GitHub Actions.
+  map page or head unit, including cross-aspect viewport alignment. On-device
+  recomposition counters were not captured; use Compose Layout Inspector or a
+  temporary counter if profiling again. Release builds are produced by GitHub
+  Actions.
 
 ## Manifest and APK contents
 
@@ -106,7 +123,10 @@ E: service
 ```
 
 That is the service, action and metadata contract Light Car's app discovery
-looks for.
+looks for. The merged application element also sets `android:allowBackup="false"`,
+`android:dataExtractionRules="@xml/light_maps_data_extraction_rules"` and
+`android:fullBackupContent="@xml/light_maps_backup_rules"`; the rules exclude
+shared preferences from cloud backup and device transfer.
 
 The APK should also contain:
 
@@ -160,7 +180,9 @@ Light Car:
    sends `project_start`; the map page should show frames from Maps with the
    guidance band and `BACK`, `SEARCH`, `START/STOP`, `NEXT`. The first map
    frame should already be positioned and styled, without a partial frame or
-   viewport jump.
+   viewport jump. Repeat on a non-16:9 or inset layout if available: the map
+   should not be stretched, and the vehicle arrow should sit in the clear area
+   above the control bar.
 8. Tap `SEARCH`, type an address on the car keyboard (number row, QWERTY,
    hyphen and delete, with `CANCEL / SPACE / SEARCH`) and submit. Select a
    result; Maps should plan a route from the current location and start
