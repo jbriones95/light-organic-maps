@@ -33,20 +33,13 @@ Result: `BUILD SUCCESSFUL`, 203 tests, 0 failures or errors.
 
 ```powershell
 .\gradlew.bat :maps-backend:lintDebug :tool:lintDebug :sdk:client:lintDebug
-.\gradlew.bat :tool:assembleRelease
 ```
 
-Both succeed; `:tool:assembleRelease` also succeeds locally and produces a
-124.6 MB APK signed with the public Light SDK development key (v3 scheme). Its
-badging reports `dev.jbrio.lightmaps` versionCode 4, versionName 0.1.3, and the
-manifest contains the exported `LightCarAppService` with the Light Car action
-and metadata. The release build is produced by the GitHub Actions workflow,
-which also runs the `sdk:client` tests and verifies the signed APK's package id,
-`versionCode` and `versionName` against `tool/lighttool.toml` and that the
-release tag matches `versionName` before publishing. The verification script
-was exercised locally against the locally built APK (with Windows binary
-substitutions for `apksigner`/`aapt2`); it has not been triggered on GitHub
-Actions yet.
+Lint succeeds. The release APK is built and verified by the GitHub Actions
+workflow in `.github/workflows/release.yml`, which runs the `sdk:client`,
+`maps-backend` and `tool` tests and lint, then checks the signed APK's package
+id, `versionCode` and `versionName` against `tool/lighttool.toml`, and that the
+release tag matches `versionName`, before publishing.
 
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
@@ -72,6 +65,8 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   `Maps (dev.jbrio.lightmaps, NAVIGATION)`, bound to the app service and
   connected, with no `Rejected Light Car message` logs. The service record
   showed caller `dev.jbrio.lightcar` (uid 10175).
+- The 0.1.4 debug build (versionCode 5) was installed on LP3; About shows
+  `Version 0.1.4` and Light Car rebound to the updated service.
 - Device UI smoke on LP3: the home form, mode page (selected Transit and
   Walking, then restored Driving), Settings, Map tone page and Map page all
   opened and returned normally, with no crash-buffer entries.
@@ -82,9 +77,8 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
 - Not yet verified: live projected frames, parked idle-pause CPU, follow and
   navigation frame cadence, and car search/select/step-probe on a Light Car
   map page or head unit. On-device recomposition counters were not captured;
-  use Compose Layout Inspector or a temporary counter if profiling again. A new
-  version bump, tag and GitHub Actions release run are deferred until the live
-  car check is done.
+  use Compose Layout Inspector or a temporary counter if profiling again.
+  Release builds are produced by GitHub Actions.
 
 ## Manifest and APK contents
 
