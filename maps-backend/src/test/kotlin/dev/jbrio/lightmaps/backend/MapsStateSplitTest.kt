@@ -35,6 +35,7 @@ class MapsStateSplitTest {
         speedMps = 12f,
         speedLimitMps = 25f,
         carProjectionActive = true,
+        carProjectionError = "Projected map did not start",
         favorites = listOf(place),
     )
 
@@ -122,5 +123,17 @@ class MapsStateSplitTest {
         assertEquals(before.toLocationSnapshot(), changed.toLocationSnapshot())
         assertEquals(before.toNavigationSnapshot(), changed.toNavigationSnapshot())
         assertEquals(before.toPlacesSnapshot(), changed.toPlacesSnapshot())
+    }
+
+    @Test
+    fun `projection errors stay out of phone state slices`() {
+        val before = fullSnapshot().copy(carProjectionError = null)
+        val failed = before.copy(carProjectionError = "Projected map did not start")
+        assertEquals(before.toLocationSnapshot(), failed.toLocationSnapshot())
+        assertEquals(before.toLocationStatus(), failed.toLocationStatus())
+        assertEquals(before.toNavigationSnapshot(), failed.toNavigationSnapshot())
+        assertEquals(before.toPlacesSnapshot(), failed.toPlacesSnapshot())
+        assertEquals(before.toProjectionSnapshot(), failed.toProjectionSnapshot())
+        assertEquals(before.toSettingsSnapshot(), failed.toSettingsSnapshot())
     }
 }

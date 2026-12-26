@@ -177,6 +177,7 @@ fun MapsSnapshot.toCarState(
         mapMime = carMapMime,
         speedMps = speedMps,
         speedLimitMps = speedLimitMps,
+        error = carProjectionError ?: base.error,
     )
 }
 

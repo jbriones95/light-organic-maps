@@ -216,6 +216,8 @@ data class MapsSnapshot(
     val speedLimitMps: Float = -1f,
     /** The off-screen car projector owns the map surface; phone map views must stay detached. */
     val carProjectionActive: Boolean = false,
+    /** Last projected-map failure for the Light Car page, cleared on retry or first frame. */
+    val carProjectionError: String? = null,
     /** Saved places pinned at the top of the Recents list. */
     val favorites: List<LightPlace> = emptyList(),
 ) {

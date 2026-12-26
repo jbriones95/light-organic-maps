@@ -56,6 +56,7 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
     /** Light Car opened the Maps page: start rendering frames for the car screen. */
     fun startProjection() {
         wanted = true
+        clearProjectionError()
         ensureProjector()
         host.updateBackgroundService()
     }
@@ -63,6 +64,7 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
     /** Light Car left the Maps page. Keep the engine alive only while navigating. */
     fun stopProjection() {
         wanted = false
+        clearProjectionError()
         projector?.setActive(false)
         clearFrame()
         if (!host.snapshot().isNavigating) stopProjectorNow()
@@ -72,6 +74,7 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
     /** Light Car unbound from the app service: stop projecting and release its resources. */
     fun onClientDisconnected() {
         wanted = false
+        clearProjectionError()
         stopProjectorNow()
         host.updateBackgroundService()
     }
@@ -93,6 +96,18 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
     private fun clearFrame() {
         synchronized(frameLock) {
             latestFrame = null
+        }
+    }
+
+    private fun clearProjectionError() {
+        host.updateSnapshot { snapshot ->
+            if (snapshot.carProjectionError == null) snapshot else snapshot.copy(carProjectionError = null)
+        }
+    }
+
+    private fun reportProjectionError(message: String) {
+        host.updateSnapshot { snapshot ->
+            if (snapshot.carProjectionError == message) snapshot else snapshot.copy(carProjectionError = message)
         }
     }
 
@@ -210,10 +225,14 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
         // moment later by onProjectorFramePublished().
         host.prepareCarMapStyle()
         Map.setCarProjectionActive(true)
-        val newProjector = CarMapProjector(
+        clearProjectionError()
+        lateinit var newProjector: CarMapProjector
+        newProjector = CarMapProjector(
             context = appContext,
             onFrame = { jpeg -> publishFrame(jpeg) },
-            onError = { message -> Log.w(TAG, "Car map projector: $message") },
+            onError = { message ->
+                mainHandler.post { onProjectorError(newProjector, message) }
+            },
         )
         projector = newProjector
         lastPulseLat = Double.NaN
@@ -225,9 +244,20 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
         host.resumeLocation()
     }
 
+    /** Called on the main thread when the current projector reports a failure. */
+    private fun onProjectorError(failed: CarMapProjector, message: String) {
+        if (projector !== failed) return
+        Log.w(TAG, "Car map projector: $message")
+        // The failed projector closes itself. Drop it so reopening the car map
+        // creates a fresh one instead of reactivating a dead instance.
+        stopProjectorNow()
+        if (wanted) reportProjectionError(message)
+    }
+
     /** First frame from the off-screen projector: phone map views now yield the surface. */
     fun onProjectorFramePublished() {
         if (projector == null || !wanted) return
+        clearProjectionError()
         host.detachPhoneMapViews()
         if (!host.snapshot().carProjectionActive) {
             host.updateSnapshot { it.copy(carProjectionActive = true) }

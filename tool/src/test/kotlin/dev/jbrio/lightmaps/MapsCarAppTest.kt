@@ -45,6 +45,18 @@ class MapsCarAppTest {
     }
 
     @Test
+    fun `projected map failure is surfaced to light car`() {
+        val car = MapsSnapshot(
+            backendReady = true,
+            rendererReady = true,
+            carProjectionError = "The projected map did not start rendering",
+        ).toCarState(imperial = false)
+        assertTrue(car.ready)
+        assertEquals("Ready offline", car.status)
+        assertEquals("The projected map did not start rendering", car.error)
+    }
+
+    @Test
     fun `idle ready state suggests picking a destination`() {
         val car = MapsSnapshot(backendReady = true, rendererReady = true).toCarState(imperial = false)
         assertTrue(car.ready)
