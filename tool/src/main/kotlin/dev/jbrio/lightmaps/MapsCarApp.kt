@@ -220,6 +220,19 @@ object MapsCarApp : LightCarAppHandler {
         OrganicMapsBackend.setCarViewport(left, top, right, bottom)
     }
 
+    override fun onMapViewport(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        mapLeft: Float,
+        mapTop: Float,
+        mapRight: Float,
+        mapBottom: Float,
+    ) {
+        OrganicMapsBackend.setCarViewport(mapLeft, mapTop, mapRight, mapBottom)
+    }
+
     override fun onMapLocate() {
         OrganicMapsBackend.carMapLocate()
     }

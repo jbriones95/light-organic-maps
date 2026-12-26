@@ -31,6 +31,7 @@ import app.organicmaps.sdk.display.DisplayType
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Renders Organic Maps' car display off-screen and emits JPEG frames for
@@ -74,12 +75,14 @@ internal class CarMapProjector(
 
     @Volatile
     private var lastCaptureAt = 0L
+    @Volatile
     private var framesReadyAtMs = 0L
 
     @Volatile
     private var framesReady = false
-    @Volatile
-    private var publishedFrames = 0
+    // Written from both the image worker (normal frames) and the main thread
+    // (a frame staged before renderer-ready publication).
+    private val publishedFrames = AtomicInteger(0)
     private val frameLock = Any()
     private var pendingJpeg: ByteArray? = null
     private val firstFrameWatchdog = Runnable { onFirstFrameTimeout() }
@@ -135,7 +138,7 @@ internal class CarMapProjector(
             idlePaused = false
             surfaceResumed = false
             hasPublishedPixels = false
-            publishedFrames = 0
+            publishedFrames.set(0)
             synchronized(frameLock) { pendingJpeg = null }
             readyNotified.set(false)
             mainHandler.removeCallbacks(idlePauseRunnable)
@@ -302,16 +305,17 @@ internal class CarMapProjector(
     }
 
     private fun publishPendingIfAny() {
-        if (closed.get() || !active.get() || idlePaused || publishedFrames > 0) return
+        if (closed.get() || !active.get() || idlePaused || publishedFrames.get() > 0) return
         val pending = synchronized(frameLock) { pendingJpeg.also { pendingJpeg = null } } ?: return
         lastCaptureAt = SystemClock.uptimeMillis()
         publishFrame(pending)
     }
 
-    /** Worker thread. Hands a JPEG to the backend and reminds it of the first frame. */
+    /** Worker or main thread. Hands a JPEG to the backend and reminds it of the first frame. */
     private fun publishFrame(jpeg: ByteArray) {
+        val published = publishedFrames.incrementAndGet()
         onFrame(jpeg)
-        if (publishedFrames == 0) {
+        if (published == 1) {
             Log.i(TAG, "First projected map frame published")
             mainHandler.post {
                 if (!closed.get()) {
@@ -320,7 +324,6 @@ internal class CarMapProjector(
                 }
             }
         }
-        publishedFrames += 1
         mainHandler.removeCallbacks(firstFrameWatchdog)
     }
 
@@ -330,7 +333,7 @@ internal class CarMapProjector(
      * Switch to the direct surface once, then report an error if that stalls too.
      */
     private fun onFirstFrameTimeout() {
-        if (closed.get() || publishedFrames > 0 || !active.get()) return
+        if (closed.get() || publishedFrames.get() > 0 || !active.get()) return
         val maps = OrganicMapsBackend.organicMapsInstance()
         if (maps == null) {
             onError("Maps are still loading")
@@ -345,7 +348,7 @@ internal class CarMapProjector(
             // Let the dismissed Presentation's surface finish tearing down
             // before the ImageReader surface is attached to the engine.
             mainHandler.postDelayed({
-                if (closed.get() || publishedFrames > 0) return@postDelayed
+                if (closed.get() || publishedFrames.get() > 0) return@postDelayed
                 val current = OrganicMapsBackend.organicMapsInstance() ?: return@postDelayed
                 runCatching { startRawMap(current) }
                     .onFailure {
@@ -384,7 +387,7 @@ internal class CarMapProjector(
                 if (closed.get() || !active.get()) return@post
                 if (!surfaceResumed) resumeSurface()
                 applyVisibleRect()
-                if (publishedFrames == 0) {
+                if (publishedFrames.get() == 0) {
                     mainHandler.removeCallbacks(firstFrameWatchdog)
                     mainHandler.postDelayed(firstFrameWatchdog, FIRST_FRAME_TIMEOUT_MS)
                 }
@@ -467,7 +470,7 @@ internal class CarMapProjector(
     /** Main thread. Stops the native map renderer once the visible map is static. */
     private fun checkIdlePause() {
         if (closed.get() || !active.get() || navigating || idlePaused) return
-        if (publishedFrames == 0) return
+        if (publishedFrames.get() == 0) return
         val now = SystemClock.uptimeMillis()
         if (!CarMapPacing.shouldPauseForIdle(now, navigating, fastUntilMs, followUntilMs)) {
             scheduleIdleCheck()
@@ -531,16 +534,29 @@ internal class CarMapProjector(
         val thread = worker
         if (thread != null) {
             runCatching { thread.quitSafely() }
-            runCatching { thread.join(WORKER_JOIN_MS) }
         }
-        // A slow encoder may still be holding the bitmap when join times out.
-        if (thread == null || !thread.isAlive) {
-            runCatching { bitmap.recycle() }
-        }
+        // Joining the encoder worker can take up to WORKER_JOIN_MS. Do it off
+        // the main thread so leaving the map page never stalls UI input.
+        releaseWorker(thread)
         map = null
         reader = null
         surface = null
         worker = null
+    }
+
+    private fun releaseWorker(thread: HandlerThread?) {
+        if (thread == null) {
+            runCatching { bitmap.recycle() }
+            return
+        }
+        val cleanup = Thread({
+            runCatching { thread.join(WORKER_JOIN_MS) }
+            // A slow encoder may still be holding the bitmap after the join
+            // timeout; leave it for garbage collection instead of recycling
+            // memory it may still be reading.
+            if (!thread.isAlive) runCatching { bitmap.recycle() }
+        }, "LightMapsCarMapStop").apply { isDaemon = true }
+        cleanup.start()
     }
 
     private fun canRender(): Boolean = !closed.get() && active.get() && !idlePaused

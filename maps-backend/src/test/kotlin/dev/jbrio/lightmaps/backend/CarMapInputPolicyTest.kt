@@ -16,6 +16,20 @@ class CarMapInputPolicyTest {
     }
 
     @Test
+    fun `viewport validates bounds and rejects tiny or non-finite rectangles`() {
+        assertEquals(
+            CarMapInputPolicy.Viewport(0.1f, 0.3f, 0.9f, 0.8f),
+            CarMapInputPolicy.viewport(0.1f, 0.3f, 0.9f, 0.8f),
+        )
+        assertNull(CarMapInputPolicy.viewport(Float.NaN, 0.3f, 0.9f, 0.8f))
+        assertNull(CarMapInputPolicy.viewport(0.1f, Float.POSITIVE_INFINITY, 0.9f, 0.8f))
+        assertNull(CarMapInputPolicy.viewport(-0.01f, 0.3f, 0.9f, 0.8f))
+        assertNull(CarMapInputPolicy.viewport(0.1f, 0.3f, 1.01f, 0.8f))
+        assertNull(CarMapInputPolicy.viewport(0.1f, 0.3f, 0.14f, 0.8f))
+        assertNull(CarMapInputPolicy.viewport(0.1f, 0.3f, 0.9f, 0.34f))
+    }
+
+    @Test
     fun `scale validates factor and clamps focus`() {
         assertEquals(CarMapInputPolicy.Scale(2f, 0.25f, 0.75f), CarMapInputPolicy.scale(2f, 0.25f, 0.75f))
         assertEquals(CarMapInputPolicy.Scale(2f, 0f, 1f), CarMapInputPolicy.scale(2f, -1f, 4f))

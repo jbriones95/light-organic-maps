@@ -32,8 +32,26 @@ interface LightCarAppHandler {
     /** Pinch-zoom the projected map (`map_scale` command; focus is normalized 0..1). */
     fun onMapScale(factor: Float, focusX: Float, focusY: Float) {}
 
-    /** Visible map area as fractions of the map frame (`map_viewport` command). */
+    /** Visible map area as fractions of the video frame (`map_viewport` command). */
     fun onMapViewport(left: Float, top: Float, right: Float, bottom: Float) {}
+
+    /**
+     * Visible map area with the optional map-frame coordinates sent by hosts
+     * that account for their center crop of the map image. Defaults to the
+     * video-frame viewport so older handlers keep working.
+     */
+    fun onMapViewport(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        mapLeft: Float,
+        mapTop: Float,
+        mapRight: Float,
+        mapBottom: Float,
+    ) {
+        onMapViewport(left, top, right, bottom)
+    }
 
     /** Recenter/cycle the map location mode (`map_locate` command). */
     fun onMapLocate() {}
@@ -118,12 +136,30 @@ class LightCarAppService : Service() {
                                 data.getFloat(LightCarProtocol.KEY_MAP_FOCUS_X, 0.5f),
                                 data.getFloat(LightCarProtocol.KEY_MAP_FOCUS_Y, 0.5f),
                             )
-                            LightCarProtocol.CMD_MAP_VIEWPORT -> handler.onMapViewport(
-                                data.getFloat(LightCarProtocol.KEY_MAP_LEFT, 0f),
-                                data.getFloat(LightCarProtocol.KEY_MAP_TOP, 0f),
-                                data.getFloat(LightCarProtocol.KEY_MAP_RIGHT, 1f),
-                                data.getFloat(LightCarProtocol.KEY_MAP_BOTTOM, 1f),
-                            )
+                            LightCarProtocol.CMD_MAP_VIEWPORT -> {
+                                val left = data.getFloat(LightCarProtocol.KEY_MAP_LEFT, 0f)
+                                val top = data.getFloat(LightCarProtocol.KEY_MAP_TOP, 0f)
+                                val right = data.getFloat(LightCarProtocol.KEY_MAP_RIGHT, 1f)
+                                val bottom = data.getFloat(LightCarProtocol.KEY_MAP_BOTTOM, 1f)
+                                val hasMapFrame = data.containsKey(LightCarProtocol.KEY_MAP_FRAME_LEFT) &&
+                                    data.containsKey(LightCarProtocol.KEY_MAP_FRAME_TOP) &&
+                                    data.containsKey(LightCarProtocol.KEY_MAP_FRAME_RIGHT) &&
+                                    data.containsKey(LightCarProtocol.KEY_MAP_FRAME_BOTTOM)
+                                if (hasMapFrame) {
+                                    handler.onMapViewport(
+                                        left,
+                                        top,
+                                        right,
+                                        bottom,
+                                        data.getFloat(LightCarProtocol.KEY_MAP_FRAME_LEFT, 0f),
+                                        data.getFloat(LightCarProtocol.KEY_MAP_FRAME_TOP, 0f),
+                                        data.getFloat(LightCarProtocol.KEY_MAP_FRAME_RIGHT, 1f),
+                                        data.getFloat(LightCarProtocol.KEY_MAP_FRAME_BOTTOM, 1f),
+                                    )
+                                } else {
+                                    handler.onMapViewport(left, top, right, bottom)
+                                }
+                            }
                             LightCarProtocol.CMD_MAP_LOCATE -> handler.onMapLocate()
                             else -> handler.onCommand(command, itemIndex)
                         }

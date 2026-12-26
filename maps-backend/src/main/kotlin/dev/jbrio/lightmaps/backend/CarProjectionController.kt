@@ -117,14 +117,12 @@ internal class CarProjectionController(private val host: CarProjectionHost) {
      * from its layout (guidance band / bottom bar excluded).
      */
     fun setViewport(left: Float, top: Float, right: Float, bottom: Float) {
-        if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) return
-        if (left < 0f || top < 0f || right > 1.001f || bottom > 1.001f) return
-        if (right - left < 0.05f || bottom - top < 0.05f) return
-        viewportLeft = left
-        viewportTop = top
-        viewportRight = right
-        viewportBottom = bottom
-        projector?.setVisibleArea(left, top, right, bottom)
+        val viewport = CarMapInputPolicy.viewport(left, top, right, bottom) ?: return
+        viewportLeft = viewport.left
+        viewportTop = viewport.top
+        viewportRight = viewport.right
+        viewportBottom = viewport.bottom
+        projector?.setVisibleArea(viewport.left, viewport.top, viewport.right, viewport.bottom)
         pulse()
     }
 

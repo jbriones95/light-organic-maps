@@ -68,6 +68,11 @@ object LightCarProtocol {
     const val KEY_MAP_TOP = "map_top"
     const val KEY_MAP_RIGHT = "map_right"
     const val KEY_MAP_BOTTOM = "map_bottom"
+    /** Same visible rectangle in the map image frame, after the host's center crop. */
+    const val KEY_MAP_FRAME_LEFT = "map_frame_left"
+    const val KEY_MAP_FRAME_TOP = "map_frame_top"
+    const val KEY_MAP_FRAME_RIGHT = "map_frame_right"
+    const val KEY_MAP_FRAME_BOTTOM = "map_frame_bottom"
 
     const val CMD_TOGGLE = "toggle"
     const val CMD_PLAY = "play"
