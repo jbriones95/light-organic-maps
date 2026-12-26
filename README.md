@@ -82,10 +82,14 @@ screen.
 - `tool` is the Compose UI and the Light Car handler. The Light SDK plugin
   validates its sources, so it does not import Android `Context` or Organic
   Maps types directly.
-- `maps-backend` wraps the Organic Maps SDK and exposes one `StateFlow` of
-  `MapsSnapshot` to the phone UI, plus a thread-safe latest-frame holder for
-  the car endpoint. `OrganicMapsBackend` coordinates focused controllers for
-  place storage, search, the hidden route-step probe and car projection.
+- `maps-backend` wraps the Organic Maps SDK and exposes `MapsSnapshot` plus
+  narrow distinct state flows (`location`, `locationStatus`, `navigation`,
+  `places`, `projection`, `settings`, `searchState`, `offlineState`,
+  `noticeState`) so screens only recompose for state they read.
+  `OrganicMapsBackend` wires focused controllers for routing, location, offline
+  regions, search, voice guidance, map style, the navigation background
+  service, Light Car commands, the hidden route-step probe and car projection.
+  A thread-safe latest-frame holder serves the car endpoint.
   `OrganicMapHostHolder` keeps one active `MapView` and `MapController` for the
   process; guidance expands the warm view inline rather than recreating its
   surface.
@@ -190,8 +194,9 @@ development key. Release APKs are built by the GitHub Actions workflow in
 public and is not an access boundary; it only keeps update continuity. Signing
 the Light Car endpoint relies on the package check above, and a production
 release would need a private distribution key. The release workflow runs the
-unit tests and lint, then verifies the APK signature and that its package id,
-`versionCode` and `versionName` match `tool/lighttool.toml` before publishing.
+unit tests and lint, then verifies the APK signature, that its package id,
+`versionCode` and `versionName` match `tool/lighttool.toml`, and that the
+release tag matches `versionName` before publishing.
 
 ## Privacy
 

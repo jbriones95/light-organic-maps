@@ -65,6 +65,10 @@ jobs:
           EXPECTED_ID="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
           EXPECTED_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' tool/lighttool.toml | head -n 1)"
           EXPECTED_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
+          if [ "$VERSION" != "$EXPECTED_NAME" ]; then
+            echo "Release tag $TAG does not match tool/lighttool.toml versionName $EXPECTED_NAME"
+            exit 1
+          fi
           if [ "$APK_ID" != "$EXPECTED_ID" ] || [ "$APK_CODE" != "$EXPECTED_CODE" ] || [ "$APK_NAME" != "$EXPECTED_NAME" ]; then
             echo "APK metadata does not match tool/lighttool.toml"
             echo "  APK:  $APK_ID $APK_CODE $APK_NAME"

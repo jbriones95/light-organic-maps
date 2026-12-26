@@ -10,16 +10,19 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 .\gradlew.bat :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 192 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 203 tests, 0 failures or errors.
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
 | `MapsModelsTest` (`maps-backend`) | 17 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning including the supported command set |
+| `MapsStateSplitTest` (`maps-backend`) | 4 | Narrow snapshot slices carry their fields, and location, guidance, preference or projection updates leave unrelated slices unchanged |
 | `CarMapPacingTest` (`maps-backend`) | 5 | Navigation, gesture, live-follow and idle frame pacing, pulse deadlines, and the idle-pause grace period for projected map frames |
 | `CarMapInputPolicyTest` (`maps-backend`) | 2 | Bounds and non-finite checks for Light Car map scroll and scale input |
 | `PlaceCodecTest` (`maps-backend`) | 5 | Versioned favorites/recents encode/decode, arbitrary text, limits, legacy unversioned data, corrupt lines and empty places |
 | `PlaceCollectionsTest` (`maps-backend`) | 4 | Favorite toggle/trim, recent ordering/deduplication and recent cycling |
 | `PlaceStoreTest` (`maps-backend`) | 4 | Favorites/recents persistence, reload, limits, recents-only clear and legacy storage upgrade |
+| `CarCommandControllerTest` (`maps-backend`) | 4 | Unsupported car commands, direct projection/result commands, route start/stop from car buttons and recent cycling |
+| `VoiceGuidanceControllerTest` (`maps-backend`) | 3 | Persisted voice choice loaded into state, preference/snapshot/engine updates on change, and silence while disabled |
 | `RouteProbeSamplerTest` (`maps-backend`) | 6 | Thinned route-probe sampling, cumulative distances, step-interval selection and probe timing budgets |
 | `RouteProbeResultPolicyTest` (`maps-backend`) | 4 | Complete vs incomplete probe step assembly and cache eligibility |
 | `RouteProbeCacheTest` (`maps-backend`) | 2 | Cache key sensitivity and bounded eviction |
@@ -33,15 +36,55 @@ Result: `BUILD SUCCESSFUL`, 192 tests, 0 failures or errors.
 .\gradlew.bat :tool:assembleRelease
 ```
 
-Both succeed; the release build is also produced by the GitHub Actions workflow,
+Both succeed; `:tool:assembleRelease` also succeeds locally and produces a
+124.6 MB APK signed with the public Light SDK development key (v3 scheme). Its
+badging reports `dev.jbrio.lightmaps` versionCode 4, versionName 0.1.3, and the
+manifest contains the exported `LightCarAppService` with the Light Car action
+and metadata. The release build is produced by the GitHub Actions workflow,
 which also runs the `sdk:client` tests and verifies the signed APK's package id,
-`versionCode` and `versionName` against `tool/lighttool.toml` before publishing.
+`versionCode` and `versionName` against `tool/lighttool.toml` and that the
+release tag matches `versionName` before publishing. The verification script
+was exercised locally against the locally built APK (with Windows binary
+substitutions for `apksigner`/`aapt2`); it has not been triggered on GitHub
+Actions yet.
 
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
 for `arm64-v8a` and `x86_64`, the world maps, fonts and symbols, and the Light
 SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
 `tool/build.gradle.kts`.
+
+## State split, measurements and limits
+
+- `OrganicMapsBackend.kt` is now 583 lines (496 non-blank), down from 1,487
+  lines at the start of this pass. Routing, location lifecycle, offline
+  regions, search, voice guidance, map style, background service, car commands,
+  route probing, places and car projection each live in a focused controller
+  under `maps-backend`.
+- The full `MapsSnapshot` flow remains for the car endpoint and compatibility.
+  The phone screens collect only the narrow flows they read: `projection`,
+  `navigation`, `places`, `searchState`, `offlineState`, `noticeState`,
+  `locationStatus` and `settings`. Before this split, 9 `collectAsState()` sites
+  across 3 tool files collected the full state; now no Compose screen collects
+  the full snapshot and 20 reads use narrow slices. `MapsStateSplitTest` checks
+  that location or guidance changes do not alter the unrelated slices.
+- Light Car on LP3 was relaunched after installing this build: it discovered
+  `Maps (dev.jbrio.lightmaps, NAVIGATION)`, bound to the app service and
+  connected, with no `Rejected Light Car message` logs. The service record
+  showed caller `dev.jbrio.lightcar` (uid 10175).
+- Device UI smoke on LP3: the home form, mode page (selected Transit and
+  Walking, then restored Driving), Settings, Map tone page and Map page all
+  opened and returned normally, with no crash-buffer entries.
+- CPU samples on LP3 (`/proc/<pid>/stat` over 10 s) with the Maps route form
+  visible: 19.3% of one core before the state/UI split and 17.3% afterward.
+  These are single informal samples on the phone UI with the map view warm and
+  Light Car polling; they are not the projected-map acceptance measurement.
+- Not yet verified: live projected frames, parked idle-pause CPU, follow and
+  navigation frame cadence, and car search/select/step-probe on a Light Car
+  map page or head unit. On-device recomposition counters were not captured;
+  use Compose Layout Inspector or a temporary counter if profiling again. A new
+  version bump, tag and GitHub Actions release run are deferred until the live
+  car check is done.
 
 ## Manifest and APK contents
 
