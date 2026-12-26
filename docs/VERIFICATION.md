@@ -50,6 +50,14 @@ that the release tag matches `versionName`, before publishing with
 those environment variables fall back to the public development key and are for
 development only.
 
+- Release 0.1.5: GitHub Actions run `51887433776` built the APK with the
+  `LIGHTMAPS_*` signing secrets, verified the v3 signer certificate SHA-256
+  against `LIGHTMAPS_SIGNER_SHA256` and the package metadata
+  (`dev.jbrio.lightmaps`, versionCode 6, versionName 0.1.5) against the tag,
+  then published `light-organic-maps-0.1.5.apk` (130,704,590 bytes) with
+  `.github/release-notes/0.1.5.md`. The signer is
+  `CN=Light Organic Maps Release, OU=Light Organic Maps, O=Light Organic Maps, C=US`.
+
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
 for `arm64-v8a` and `x86_64`, the world maps, fonts and symbols, and the Light
