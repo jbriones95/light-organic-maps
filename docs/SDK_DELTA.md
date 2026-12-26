@@ -43,6 +43,14 @@ manifest capability forward and rerun the `sdk:client` tests and lint.
 
 ## Signing
 
-Release and debug APKs use the public Light SDK development key
-(`sdk/keys/lightsdk-dev.jks`). It provides update continuity, not app security;
-do not store secrets in the app or treat the signing key as an access boundary.
+Published release APKs are signed in GitHub Actions with a private release key
+stored in the `LIGHTMAPS_KEYSTORE_BASE64`, `LIGHTMAPS_KEYSTORE_PASSWORD`,
+`LIGHTMAPS_KEY_ALIAS` and `LIGHTMAPS_KEY_PASSWORD` repository secrets. The
+workflow requires that signing configuration, verifies the APK certificate
+SHA-256 against `LIGHTMAPS_SIGNER_SHA256`, and removes the decoded keystore from
+the runner afterward. The keystore is kept outside this repository.
+
+Debug APKs and local release builds without signing secrets use the public
+Light SDK development key (`sdk/keys/lightsdk-dev.jks`), which only keeps update
+continuity for local builds and is not an access boundary. Do not publish those
+APKs or store secrets in the app.

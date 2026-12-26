@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (for example v0.1.0)
+        description: Release tag (for example v0.1.5)
         required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,12 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - name: Check out
+        uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v5
+      - name: Set up Java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       - name: Install Android SDK packages
         run: |
@@ -31,31 +35,83 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
 
+      - name: Validate version
+        id: meta
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION="$(sed -n 's/^versionName = "\(.*\)"$/\1/p' tool/lighttool.toml)"
+          VERSION_CODE="$(sed -n 's/^versionCode = \([0-9][0-9]*\)$/\1/p' tool/lighttool.toml)"
+          if [ -z "$VERSION" ] || [ -z "$VERSION_CODE" ]; then
+            echo "Could not read versionCode/versionName from tool/lighttool.toml" >&2
+            exit 1
+          fi
+          if [ "$RELEASE_TAG" != "v$VERSION" ]; then
+            echo "Release tag $RELEASE_TAG does not match tool/lighttool.toml versionName $VERSION" >&2
+            exit 1
+          fi
+          {
+            echo "tag=$RELEASE_TAG"
+            echo "version=$VERSION"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIGHTMAPS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Configure the LIGHTMAPS_KEYSTORE_BASE64 repository secret with the base64-encoded release keystore"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/lightmaps-release.p12"
+
       - name: Test and build release APK
+        env:
+          LIGHTMAPS_KEYSTORE_FILE: ${{ runner.temp }}/lightmaps-release.p12
+          LIGHTMAPS_KEYSTORE_PASSWORD: ${{ secrets.LIGHTMAPS_KEYSTORE_PASSWORD }}
+          LIGHTMAPS_KEY_ALIAS: ${{ secrets.LIGHTMAPS_KEY_ALIAS }}
+          LIGHTMAPS_KEY_PASSWORD: ${{ secrets.LIGHTMAPS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleRelease --console=plain
+          ./gradlew :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest \
+            :tool:assembleRelease -PlightMaps.requireReleaseSigning=true --console=plain
 
       - name: Lint
         run: |
-          chmod +x gradlew
           ./gradlew :sdk:client:lintDebug :maps-backend:lintDebug :tool:lintDebug --console=plain
 
+      - name: Remove release signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lightmaps-release.p12"
+
       - name: Prepare APK
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
-          VERSION="${TAG#v}"
           mkdir -p release
           cp tool/build/outputs/apk/release/tool-release.apk "release/light-organic-maps-${VERSION}.apk"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APK=release/light-organic-maps-${VERSION}.apk" >> "$GITHUB_ENV"
 
       - name: Verify release APK
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_SIGNER_SHA256: ${{ secrets.LIGHTMAPS_SIGNER_SHA256 }}
         run: |
           APK="release/light-organic-maps-${VERSION}.apk"
           ANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER="$(find "$ANDROID_SDK/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          SIGNER_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+          printf '%s\n' "$SIGNER_OUTPUT"
+          SIGNER_SHA256="$(printf '%s\n' "$SIGNER_OUTPUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "::error::Configure the LIGHTMAPS_SIGNER_SHA256 repository secret with the release certificate SHA-256"
+            exit 1
+          fi
+          if [ "$SIGNER_SHA256" != "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "Release APK signer mismatch: got '$SIGNER_SHA256', expected '$EXPECTED_SIGNER_SHA256'"
+            exit 1
+          fi
           AAPT2="$(find "$ANDROID_SDK/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
           BADGING="$("$AAPT2" dump badging "$APK")"
           PACKAGE_LINE="$(printf '%s\n' "$BADGING" | grep -m 1 '^package:')"
@@ -65,10 +121,6 @@ jobs:
           EXPECTED_ID="$(sed -n 's/^[[:space:]]*id[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
           EXPECTED_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' tool/lighttool.toml | head -n 1)"
           EXPECTED_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' tool/lighttool.toml | head -n 1)"
-          if [ "$VERSION" != "$EXPECTED_NAME" ]; then
-            echo "Release tag $TAG does not match tool/lighttool.toml versionName $EXPECTED_NAME"
-            exit 1
-          fi
           if [ "$APK_ID" != "$EXPECTED_ID" ] || [ "$APK_CODE" != "$EXPECTED_CODE" ] || [ "$APK_NAME" != "$EXPECTED_NAME" ]; then
             echo "APK metadata does not match tool/lighttool.toml"
             echo "  APK:  $APK_ID $APK_CODE $APK_NAME"
@@ -79,7 +131,27 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          gh release create "$TAG" "release/light-organic-maps-${VERSION}.apk" \
-            --title "Light Organic Maps ${VERSION}" \
-            --generate-notes
+          apk="release/light-organic-maps-${VERSION}.apk"
+          notes=".github/release-notes/${VERSION}.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$apk" --clobber
+            if [ -f "$notes" ]; then
+              gh release edit "$TAG" --title "Light Organic Maps ${VERSION}" --notes-file "$notes"
+            fi
+            exit 0
+          fi
+          args=(release create "$TAG" "$apk" --title "Light Organic Maps ${VERSION}")
+          if [ -f "$notes" ]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            args+=(--target "$GITHUB_SHA")
+          else
+            args+=(--verify-tag)
+          fi
+          gh "${args[@]}"

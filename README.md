@@ -16,11 +16,13 @@ The latest APK is on the
 page. Open the APK on the phone to install it, or use adb:
 
 ```powershell
-adb install -r light-organic-maps-0.1.4.apk
+adb install -r light-organic-maps-0.1.5.apk
 ```
 
-The APK is signed with the public Light SDK development key. If an older copy
-signed with a different key is installed, uninstall it first.
+Release APKs are signed by the GitHub Actions release workflow with the
+project's release key stored in repository secrets. Debug builds use the public
+Light SDK development key. If an installed copy was signed with a different key,
+uninstall it before installing this build.
 
 ## Features
 
@@ -209,15 +211,16 @@ contains the Organic Maps engine for two ABIs, the world maps and the Light
 SDK libraries. The 32-bit x86 and ARM slices are excluded in
 `tool/build.gradle.kts`.
 
-Development and release builds are signed with the public Light SDK
-development key. Release APKs are built by the GitHub Actions workflow in
-`.github/workflows/release.yml`, so every release uses the same key. The key is
-public and is not an access boundary; it only keeps update continuity. Signing
-the Light Car endpoint relies on the package check above, and a production
-release would need a private distribution key. The release workflow runs the
-unit tests and lint, then verifies the APK signature, that its package id,
-`versionCode` and `versionName` match `tool/lighttool.toml`, and that the
-release tag matches `versionName` before publishing.
+Debug and local release builds use the public Light SDK development key.
+Published release APKs are built and signed only by the GitHub Actions workflow
+in `.github/workflows/release.yml` using the repository signing secrets. The
+workflow fails when the release keystore is missing, verifies that the APK
+certificate SHA-256 matches the configured release signer, and checks that the
+APK package id, `versionCode` and `versionName` match `tool/lighttool.toml` and
+the release tag before publishing. The public development key is not an access
+boundary; signing the Light Car endpoint relies on the package check above.
+Local release builds without signing secrets are for development only and must
+not be published.
 
 ## Privacy
 

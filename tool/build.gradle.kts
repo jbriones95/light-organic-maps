@@ -1,3 +1,6 @@
+import java.io.File
+import org.gradle.api.GradleException
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +8,25 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.light.sdk)
+}
+
+val releaseKeystorePath = System.getenv("LIGHTMAPS_KEYSTORE_FILE").orEmpty()
+val releaseKeystorePassword = System.getenv("LIGHTMAPS_KEYSTORE_PASSWORD").orEmpty()
+val releaseKeyAlias = System.getenv("LIGHTMAPS_KEY_ALIAS").orEmpty()
+val releaseKeyPassword = System.getenv("LIGHTMAPS_KEY_PASSWORD").orEmpty()
+val releaseSigningConfigured = releaseKeystorePath.isNotBlank() &&
+    File(releaseKeystorePath).isFile &&
+    releaseKeystorePassword.isNotBlank() &&
+    releaseKeyAlias.isNotBlank() &&
+    releaseKeyPassword.isNotBlank()
+val requireReleaseSigning =
+    providers.gradleProperty("lightMaps.requireReleaseSigning").orNull == "true"
+if (requireReleaseSigning && !releaseSigningConfigured) {
+    throw GradleException(
+        "Release signing is required but not configured. Set LIGHTMAPS_KEYSTORE_FILE, " +
+            "LIGHTMAPS_KEYSTORE_PASSWORD, LIGHTMAPS_KEY_ALIAS and LIGHTMAPS_KEY_PASSWORD " +
+            "(the release workflow supplies them from GitHub Actions secrets).",
+    )
 }
 
 android {
@@ -18,6 +40,16 @@ android {
             keyPassword = "android"
             enableV3Signing = true
             enableV4Signing = true
+        }
+        if (releaseSigningConfigured) {
+            create("releaseProduction") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV3Signing = true
+                enableV4Signing = true
+            }
         }
     }
 
@@ -34,7 +66,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("lightsdkDev")
+            signingConfig = signingConfigs.getByName(
+                if (releaseSigningConfigured) "releaseProduction" else "lightsdkDev",
+            )
         }
     }
 

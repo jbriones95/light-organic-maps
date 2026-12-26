@@ -37,11 +37,18 @@ Result: `BUILD SUCCESSFUL`, 208 tests, 0 failures or errors (`sdk:client` 121,
 .\gradlew.bat :maps-backend:lintDebug :tool:lintDebug :sdk:client:lintDebug
 ```
 
-Lint succeeds. The release APK is built and verified by the GitHub Actions
-workflow in `.github/workflows/release.yml`, which runs the `sdk:client`,
-`maps-backend` and `tool` tests and lint, then checks the signed APK's package
-id, `versionCode` and `versionName` against `tool/lighttool.toml`, and that the
-release tag matches `versionName`, before publishing.
+Lint succeeds. The release APK is built, signed and verified only by the GitHub
+Actions workflow in `.github/workflows/release.yml`. The workflow requires the
+`LIGHTMAPS_KEYSTORE_BASE64`, `LIGHTMAPS_KEYSTORE_PASSWORD`,
+`LIGHTMAPS_KEY_ALIAS`, `LIGHTMAPS_KEY_PASSWORD` and `LIGHTMAPS_SIGNER_SHA256`
+repository secrets, decodes the keystore into the runner temp directory, runs
+the `sdk:client`, `maps-backend` and `tool` tests and lint, and builds with
+`-PlightMaps.requireReleaseSigning=true`. It verifies the APK signer SHA-256,
+package id, `versionCode` and `versionName` against `tool/lighttool.toml`, and
+that the release tag matches `versionName`, before publishing with
+`.github/release-notes/<version>.md` when present. Local release builds without
+those environment variables fall back to the public development key and are for
+development only.
 
 The debug APK is written to `tool/build/outputs/apk/debug/tool-debug.apk`
 (about 188 MB). It is large because it bundles the Organic Maps native engine
