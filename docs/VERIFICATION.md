@@ -10,12 +10,14 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 .\gradlew.bat :sdk:client:testDebugUnitTest :maps-backend:testDebugUnitTest :tool:testDebugUnitTest :tool:assembleDebug
 ```
 
-Result: `BUILD SUCCESSFUL`, 204 tests, 0 failures or errors.
+Result: `BUILD SUCCESSFUL`, 208 tests, 0 failures or errors (`sdk:client` 121,
+`maps-backend` 64, `tool` 23).
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
 | `MapsModelsTest` (`maps-backend`) | 17 | Distance and duration formatting, native `Distance` unit conversion, route summaries, transit distance/leg formatting, profile cycling, place details, and Light Car command planning including the supported command set |
-| `MapsStateSplitTest` (`maps-backend`) | 4 | Narrow snapshot slices carry their fields, and location, guidance, preference or projection updates leave unrelated slices unchanged |
+| `MapsStateSplitTest` (`maps-backend`) | 5 | Narrow snapshot slices carry their fields, and location, guidance, preference, projection or projection-error updates leave unrelated slices unchanged |
+| `CarMapProjectorStatsTest` (`maps-backend`) | 2 | Projection frame/byte/rate/viewport counters, summary output, active-time accumulation and reset between runs |
 | `CarMapPacingTest` (`maps-backend`) | 5 | Navigation, gesture, live-follow and idle frame pacing, pulse deadlines, and the idle-pause grace period for projected map frames |
 | `CarMapInputPolicyTest` (`maps-backend`) | 3 | Bounds, non-finite checks and minimum-size checks for Light Car map scroll, scale and viewport input |
 | `PlaceCodecTest` (`maps-backend`) | 5 | Versioned favorites/recents encode/decode, arbitrary text, limits, legacy unversioned data, corrupt lines and empty places |
@@ -27,7 +29,7 @@ Result: `BUILD SUCCESSFUL`, 204 tests, 0 failures or errors.
 | `RouteProbeResultPolicyTest` (`maps-backend`) | 4 | Complete vs incomplete probe step assembly and cache eligibility |
 | `RouteProbeCacheTest` (`maps-backend`) | 2 | Cache key sensitivity and bounded eviction |
 | `ManeuverIconTest` (`tool`) | 2 | Structured turn arrows overriding conflicting street names, with title fallback for restored routes |
-| `MapsCarAppTest` (`tool`) | 15 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames, maneuver keys and search items |
+| `MapsCarAppTest` (`tool`) | 16 | Mapping `MapsSnapshot` to the Light Car state bundle: idle, search, results, route, transit, navigation and error states, projected map frames and projection errors, maneuver keys and search items |
 | `NavigationStepsUiTest` (`tool`) | 5 | Driving page manoeuvres, upcoming turns from the captured step list, hiding upcoming steps after arrival, and transit leg details |
 | `sdk:client` suite (including `LightCarCallerPolicyTest`) | 121 | Existing SDK audio, NFC, USB and alert tests, plus the Light Car caller allowlist |
 
@@ -83,6 +85,14 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   viewport command. It was verified with the `sdk:client` and `tool` unit
   tests in a clean detached worktree at `26ef691`; the main Light Car working
   tree had unrelated in-progress edits and was left uncommitted.
+- Next slice: projection failures (initialization, Presentation/raw surface
+  failure, no first frame) are stored in `carProjectionError`, shown by Light
+  Car, and the failed projector is released so the next `project_start`
+  recreates it. Home's inline map now coordinates `onMapScreenShown/Hidden`
+  with the car projector. The five-second guidance fallback poll refreshes
+  while navigating even when location is marked active. Each projector logs a
+  compact `Projection stats` line at idle pause and stop for the remaining
+  frame-cadence and JPEG-size measurements.
 - Device UI smoke on LP3: the home form, mode page (selected Transit and
   Walking, then restored Driving), Settings, Map tone page and Map page all
   opened and returned normally, with no crash-buffer entries.
@@ -92,10 +102,11 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   Light Car polling; they are not the projected-map acceptance measurement.
 - Not yet verified: live projected frames, parked idle-pause CPU, follow and
   navigation frame cadence, and car search/select/step-probe on a Light Car
-  map page or head unit, including cross-aspect viewport alignment. On-device
-  recomposition counters were not captured; use Compose Layout Inspector or a
-  temporary counter if profiling again. Release builds are produced by GitHub
-  Actions.
+  map page or head unit, including cross-aspect viewport alignment. Capture
+  `LightMapsCarMap` `Projection stats` lines at idle and shutdown for the
+  cadence/byte/viewport measurements. On-device recomposition counters were
+  not captured; use Compose Layout Inspector or a temporary counter if
+  profiling again. Release builds are produced by GitHub Actions.
 
 ## Manifest and APK contents
 

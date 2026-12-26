@@ -109,7 +109,17 @@ fall back to the video-frame rectangle. The
 `Presentation`/`VirtualDisplay` path is tried first, with a direct `Map` surface
 fallback when needed. The phone and car map surfaces attach at their final
 laid-out size, and the projector waits for renderer initialization before
-publishing its first frame.
+publishing its first frame. Projection failures are surfaced in Light Car's
+state `error` field, and a failed projector is released so retrying the car map
+page creates a fresh instance.
+
+The inline phone map on Home coordinates surface ownership with the car
+projector in the same way as the full Map page. Each projector run also logs a
+`Projection stats` line under `LightMapsCarMap` at idle pause and shutdown with
+observed/published/encoded/unchanged/paced/inactive frame counts, encoded byte
+average and maximum, encoded/published frame rates, idle pauses, active time,
+and the normalized visible viewport. These counters carry no location or user
+content.
 
 To keep projection inexpensive in the background, the virtual display is
 requested at 10 fps and frames are encoded on a worker thread with reused
