@@ -503,8 +503,9 @@ internal class RouteController(private val host: RouteHost) {
 
     /** Keeps the visible phone screen's guidance fresh between location fixes. */
     fun refreshForPoll() {
-        val snapshot = host.snapshot()
-        if (snapshot.isNavigating && !snapshot.locationActive) refreshNavigationInfo()
+        // Keep this independent of locationActive: the provider can be marked
+        // active while a stalled fix stream no longer refreshes guidance.
+        if (host.snapshot().isNavigating) refreshNavigationInfo()
     }
 
     fun refreshNavigationInfo() {

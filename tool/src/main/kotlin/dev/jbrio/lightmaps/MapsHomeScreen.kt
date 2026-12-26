@@ -82,6 +82,13 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
         OrganicMapsBackend.onUiShown()
     }
 
+    override fun willHide() {
+        if (inlineMap) {
+            inlineMap = false
+            OrganicMapsBackend.onMapScreenHidden()
+        }
+    }
+
     private fun openSearch() {
         editText(
             title = "SEARCH DESTINATION",
@@ -198,6 +205,16 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
 
         LaunchedEffect(navigation.isNavigating) {
             if (!navigation.isNavigating && inlineMap) inlineMap = false
+        }
+
+        // The inline map is a real Organic Maps surface just like MapScreen;
+        // tell the car projector so two surfaces never compete for the engine.
+        val area = mapArea
+        val showInlineMap = inlineMap && area.width > 0f && area.height > 0f &&
+            projection.backendReady && !projection.carProjectionActive
+        LaunchedEffect(showInlineMap) {
+            if (showInlineMap) OrganicMapsBackend.onMapScreenShown()
+            else OrganicMapsBackend.onMapScreenHidden()
         }
 
         fun locate() {
@@ -324,8 +341,6 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
                 // text form and grow it into the map area for the inline map
                 // page; resizing keeps its surface alive so it opens instantly.
                 if (projection.backendReady && !projection.carProjectionActive) {
-                    val area = mapArea
-                    val showInlineMap = inlineMap && area.width > 0f && area.height > 0f
                     val mapModifier = if (showInlineMap) {
                         val x = (area.left - rootBounds.left).roundToInt()
                         val y = (area.top - rootBounds.top).roundToInt()
