@@ -33,6 +33,12 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+private sealed interface FrameEncode {
+    data class Encoded(val jpeg: ByteArray) : FrameEncode
+    data object Unchanged : FrameEncode
+    data object Failed : FrameEncode
+}
+
 /**
  * Renders Organic Maps' car display off-screen and emits JPEG frames for
  * Light Car's projected map page.
@@ -109,6 +115,7 @@ internal class CarMapProjector(
     private val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     private val jpegBuffer = ByteArrayOutputStream(96 * 1024)
     private val idlePauseRunnable = Runnable { checkIdlePause() }
+    private val stats = CarMapProjectorStats { SystemClock.uptimeMillis() }
 
     @Volatile
     private var visibleLeft = 0f
@@ -147,6 +154,7 @@ internal class CarMapProjector(
                 0L,
                 CarMapPacing.STARTUP_PULSE_MS,
             )
+            stats.start()
             if (!startPresentation(maps)) {
                 Log.w(TAG, "Car Presentation unavailable; using direct Map surface")
                 startRawMap(maps)
@@ -314,6 +322,7 @@ internal class CarMapProjector(
     /** Worker or main thread. Hands a JPEG to the backend and reminds it of the first frame. */
     private fun publishFrame(jpeg: ByteArray) {
         val published = publishedFrames.incrementAndGet()
+        stats.published()
         onFrame(jpeg)
         if (published == 1) {
             Log.i(TAG, "First projected map frame published")
@@ -478,7 +487,9 @@ internal class CarMapProjector(
         }
         idlePaused = true
         pauseSurface()
+        stats.idlePause()
         Log.d(TAG, "Projected map idle; paused rendering")
+        Log.i(TAG, "Projection stats (idle): ${stats.snapshot().summary()}")
     }
 
     /**
@@ -492,6 +503,7 @@ internal class CarMapProjector(
         visibleTop = top
         visibleRight = right
         visibleBottom = bottom
+        stats.viewport(left, top, right, bottom)
         mainHandler.post {
             if (!closed.get()) applyVisibleRect()
         }
@@ -511,6 +523,7 @@ internal class CarMapProjector(
     fun stop() {
         if (!closed.compareAndSet(false, true)) return
         active.set(false)
+        stats.stop()
         framesReady = false
         idlePaused = false
         surfaceResumed = false
@@ -555,6 +568,10 @@ internal class CarMapProjector(
             // timeout; leave it for garbage collection instead of recycling
             // memory it may still be reading.
             if (!thread.isAlive) runCatching { bitmap.recycle() }
+            val metrics = stats.snapshot()
+            if (metrics.observedFrames > 0) {
+                Log.i(TAG, "Projection stats (stopped): ${metrics.summary()}")
+            }
         }, "LightMapsCarMapStop").apply { isDaemon = true }
         cleanup.start()
     }
@@ -569,14 +586,21 @@ internal class CarMapProjector(
             Log.w(TAG, "acquireLatestImage: ${error.message}")
             null
         } ?: return
+        stats.observed()
         try {
-            if (!canRender()) return
+            if (!canRender()) {
+                stats.inactive()
+                return
+            }
             val now = SystemClock.uptimeMillis()
             if (!framesReady || now < framesReadyAtMs) {
                 // Startup frames arrive before visible area/zoom are settled.
                 // Keep the newest changed frame so a static map still gives
                 // the car a first frame once initialization finishes.
-                val staged = encodeIfChanged(image) ?: return
+                val staged = when (val frame = encodeIfChanged(image)) {
+                    is FrameEncode.Encoded -> frame.jpeg
+                    FrameEncode.Unchanged, FrameEncode.Failed -> return
+                }
                 var kept = false
                 synchronized(frameLock) {
                     if (!framesReady || SystemClock.uptimeMillis() < framesReadyAtMs) {
@@ -586,16 +610,30 @@ internal class CarMapProjector(
                     }
                 }
                 if (kept) return
-                if (!pacingDue(now) || !canRender()) return
+                if (!canRender()) {
+                    stats.inactive()
+                    return
+                }
+                if (!pacingDue(now)) {
+                    stats.paced()
+                    return
+                }
                 commitPixels()
                 publishFrame(staged)
                 return
             }
-            if (!pacingDue(now)) return
-            val jpeg = encodeIfChanged(image) ?: return
-            if (!canRender()) return
+            if (!pacingDue(now)) {
+                stats.paced()
+                return
+            }
+            val frame = encodeIfChanged(image)
+            if (frame !is FrameEncode.Encoded) return
+            if (!canRender()) {
+                stats.inactive()
+                return
+            }
             commitPixels()
-            publishFrame(jpeg)
+            publishFrame(frame.jpeg)
         } catch (error: Throwable) {
             Log.w(TAG, "Could not encode car map frame: ${error.message}")
         } finally {
@@ -616,16 +654,21 @@ internal class CarMapProjector(
     }
 
     /** Copies raw pixels and returns a JPEG only when they differ from the last published frame. */
-    private fun encodeIfChanged(image: Image): ByteArray? {
-        if (!readPixels(image)) return null
-        if (hasPublishedPixels && pixelBytes.contentEquals(lastPublishedPixels)) return null
+    private fun encodeIfChanged(image: Image): FrameEncode {
+        if (!readPixels(image)) return FrameEncode.Failed
+        if (hasPublishedPixels && pixelBytes.contentEquals(lastPublishedPixels)) {
+            stats.unchanged()
+            return FrameEncode.Unchanged
+        }
         pixelBuffer.clear()
         pixelBuffer.put(pixelBytes)
         pixelBuffer.flip()
         bitmap.copyPixelsFromBuffer(pixelBuffer)
         jpegBuffer.reset()
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer)) return null
-        return jpegBuffer.toByteArray()
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegBuffer)) return FrameEncode.Failed
+        val jpeg = jpegBuffer.toByteArray()
+        stats.encoded(jpeg.size)
+        return FrameEncode.Encoded(jpeg)
     }
 
     private fun readPixels(image: Image): Boolean {
