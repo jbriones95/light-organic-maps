@@ -40,7 +40,7 @@ internal class SearchController(private val host: SearchHost) {
                 val place = result.toLightPlace(result.name.ifBlank { result.getTitle(context) }, index)
                 SearchHit(place, index)
             }
-            Log.d(TAG, "Search results for \"${current.query}\": ${results.size} raw, ${hits.size} places")
+            Log.d(TAG, "Search results: ${results.size} raw, ${hits.size} places")
             host.updateSnapshot { snapshot ->
                 if (snapshot.search !is SearchState.Searching) snapshot
                 else snapshot.copy(search = SearchState.Results(current.query, hits, complete = false))
@@ -102,7 +102,7 @@ internal class SearchController(private val host: SearchHost) {
             runCatching { Framework.nativeSetSearchViewport(position.lat, position.lon, SEARCH_VIEWPORT_ZOOM) }
                 .onFailure { Log.w(TAG, "Could not set search context: ${it.message}") }
         }
-        Log.d(TAG, "Search started${if (fromCar) " (car)" else ""}: \"$text\"${if (position != null) " near ${position.lat},${position.lon}" else ""}")
+        Log.d(TAG, "Search started${if (fromCar) " (car)" else ""}${if (position != null) " near current location" else ""}")
         val started = SearchEngine.INSTANCE.search(
             appContext,
             text,
@@ -112,7 +112,7 @@ internal class SearchController(private val host: SearchHost) {
             position?.lat ?: 0.0,
             position?.lon ?: 0.0,
         )
-        Log.d(TAG, "Search engine accepted \"$text\": $started")
+        Log.d(TAG, "Search engine accepted request: $started")
         if (!started) {
             host.updateSnapshot { it.copy(search = SearchState.Results(text, emptyList(), complete = true)) }
         } else {
@@ -124,7 +124,7 @@ internal class SearchController(private val host: SearchHost) {
                     if (timeout !== this) return
                     timeout = null
                     if (timestamp == requestId && host.snapshot().search is SearchState.Searching) {
-                        Log.w(TAG, "Search timed out for \"$text\"")
+                        Log.w(TAG, "Search timed out")
                         host.updateSnapshot { it.copy(search = SearchState.Results(text, emptyList(), complete = true)) }
                     }
                 }

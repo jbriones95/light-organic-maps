@@ -8,7 +8,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <application>
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/light_maps_data_extraction_rules"
+        android:fullBackupContent="@xml/light_maps_backup_rules">
         <service
             android:name="dev.jbrio.lightmaps.backend.MapsForegroundService"
             android:exported="false"

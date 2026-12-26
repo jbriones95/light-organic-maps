@@ -57,7 +57,7 @@ private fun playEngineVoiceGuidance() {
         Log.w("LightMaps", "Could not generate voice guidance: ${it.message}")
     }.getOrNull() ?: return
     if (announcements.isEmpty()) return
-    Log.d("LightMaps", "Voice guidance (${TtsPlayer.getState()}): ${announcements.joinToString(" | ")}")
+    Log.d("LightMaps", "Voice guidance (${TtsPlayer.getState()}): ${announcements.size} prompt(s)")
     runCatching { TtsPlayer.INSTANCE.playTurnNotifications(announcements) }
         .onFailure { Log.w("LightMaps", "Voice guidance failed: ${it.message}") }
 }
