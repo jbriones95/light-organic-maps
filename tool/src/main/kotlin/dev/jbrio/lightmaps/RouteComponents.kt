@@ -45,9 +45,11 @@ import dev.jbrio.lightmaps.backend.OrganicMapsBackend
 internal fun ColumnScope.RouteFormContent(
     destination: LightPlace?,
     locationStatus: LocationStatus,
+    locationAllowed: Boolean,
     travelProfile: RouteProfile,
     backendReady: Boolean,
     notice: String?,
+    onAllowLocation: () -> Unit,
     onProfile: () -> Unit,
     onSearch: () -> Unit,
     onLocate: () -> Unit,
@@ -81,7 +83,18 @@ internal fun ColumnScope.RouteFormContent(
             trailingDescription = "Refresh location",
             onTrailingClick = onLocate,
         )
-        Spacer(Modifier.height(1.5f.verticalGridUnitsAsDp()))
+        if (!locationAllowed) {
+            Spacer(Modifier.height(0.35f.verticalGridUnitsAsDp()))
+            DirectionsListRow(
+                title = "Location is off",
+                details = listOf("Tap to allow location access"),
+                trailing = "Allow",
+                onClick = onAllowLocation,
+            )
+            Spacer(Modifier.height(0.5f.verticalGridUnitsAsDp()))
+        } else {
+            Spacer(Modifier.height(1.5f.verticalGridUnitsAsDp()))
+        }
         DirectionsFormField(
             label = "To:",
             value = destination?.title.orEmpty(),

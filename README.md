@@ -28,6 +28,8 @@ uninstall it before installing this build.
 
 - Offline vector maps, place search, background region downloads with retry
   and removal, routing and location through Organic Maps.
+- Location access can be re-requested from the Home route form or Settings
+  when the initial LightOS permission prompt is missed or denied.
 - Driving, transit, walking and cycling routes. Transit routes list their
   walking and ride legs instead of turn-by-turn guidance.
 - Spoken turn instructions with street names through the phone's Android
@@ -58,7 +60,7 @@ screen.
 | Search | Light's search keyboard and results with distances |
 | Recents & favorites | Favorite places pinned at the top, then recent destinations with star toggles and Clear |
 | Offline maps | Downloaded leaf areas with removal, and region search with download progress |
-| Settings | Offline maps, Recents & favorites, Voice guidance, Distance units, Map tone and About |
+| Settings | Location access, Offline maps, Recents & favorites, Voice guidance, Distance units, Map tone and About |
 
 ## Architecture
 

@@ -423,6 +423,20 @@ SDK debug dependencies. The 32-bit x86 and ARM slices are excluded in
   `:tool:testDebugUnitTest` (25 tests), `:maps-backend:lintDebug` and
   `:tool:lintDebug` passed. No release build was run for this pass.
 
+### Location permission recovery
+
+- The Home route form shows a "Location is off" / "Allow" row whenever LightOS
+  location access is missing, and tapping it (or the From field/locate action)
+  launches Light's permission prompt again. The Settings page also has a
+  "Location access" row showing Allowed / Not allowed with an Allow action that
+  re-launches the prompt and polls for the grant.
+- All screens share one `hasLocationPermission()` check, and returning from the
+  prompt or Light settings refreshes the shown status and backend location
+  state.
+- Verification: `:maps-backend:testDebugUnitTest`, `:tool:testDebugUnitTest`,
+  `:maps-backend:lintDebug` and `:tool:lintDebug` passed. On-device permission
+  re-prompt check remains outstanding.
+
 ### Map surface handoff after navigation cancel
 
 - The process-wide MapView is no longer recreated when moving between the Home

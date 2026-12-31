@@ -20,10 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
-import com.thelightphone.sdk.checkPermission
 import com.thelightphone.sdk.rememberPermissionRequestLauncher
-import com.thelightphone.sdk.shared.LightServiceMethod
-import com.thelightphone.sdk.shared.asKotlinResult
 import com.thelightphone.sdk.textentry.LightTextEditResult
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
@@ -99,11 +96,6 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
         var pendingLocate by remember { mutableStateOf(false) }
         var pendingRoute by remember { mutableStateOf<LightPlace?>(null) }
 
-        suspend fun readLocationPermission(): Boolean =
-            checkPermission(Manifest.permission.ACCESS_FINE_LOCATION).asKotlinResult
-                .map { it.permissionResult == LightServiceMethod.GetPermission.Result.Granted }
-                .getOrDefault(false)
-
         fun applyGranted() {
             hasLocationPermission = true
             OrganicMapsBackend.onLocationPermissionChanged(true)
@@ -152,7 +144,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
 
         LaunchedEffect(resumeTick, projection.backendReady) {
             if (!projection.backendReady) return@LaunchedEffect
-            val granted = readLocationPermission()
+            val granted = hasLocationPermission()
             if (granted) {
                 applyGranted()
             } else {
@@ -167,7 +159,7 @@ class MapScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Unit>(s
             if (permissionPoll == 0 || hasLocationPermission) return@LaunchedEffect
             repeat(40) {
                 delay(750)
-                if (readLocationPermission()) {
+                if (hasLocationPermission()) {
                     applyGranted()
                     return@LaunchedEffect
                 }

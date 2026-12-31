@@ -33,10 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
-import com.thelightphone.sdk.checkPermission
 import com.thelightphone.sdk.rememberPermissionRequestLauncher
-import com.thelightphone.sdk.shared.LightServiceMethod
-import com.thelightphone.sdk.shared.asKotlinResult
 import com.thelightphone.sdk.textentry.LightTextEditResult
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
@@ -114,6 +111,7 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
         val settings by OrganicMapsBackend.settings.collectAsState()
         val permissionLauncher = rememberPermissionRequestLauncher(Manifest.permission.ACCESS_FINE_LOCATION)
         var hasLocationPermission by remember { mutableStateOf(false) }
+        var locationPermissionChecked by remember { mutableStateOf(false) }
         var permissionPoll by remember { mutableIntStateOf(0) }
         var pendingRoute by remember { mutableStateOf<LightPlace?>(null) }
         var pendingProfile by remember { mutableStateOf(RouteProfile.Car) }
@@ -121,11 +119,6 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
         var mapArea by remember { mutableStateOf(Rect.Zero) }
         var rootBounds by remember { mutableStateOf(Rect.Zero) }
         val density = LocalDensity.current.density
-
-        suspend fun readLocationPermission(): Boolean =
-            checkPermission(Manifest.permission.ACCESS_FINE_LOCATION).asKotlinResult
-                .map { it.permissionResult == LightServiceMethod.GetPermission.Result.Granted }
-                .getOrDefault(false)
 
         fun applyGranted() {
             hasLocationPermission = true
@@ -151,7 +144,8 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
 
         // Pick up Light's permission answer when returning to the tool.
         LaunchedEffect(resumeTick) {
-            val granted = readLocationPermission()
+            val granted = hasLocationPermission()
+            locationPermissionChecked = true
             if (granted) {
                 if (!hasLocationPermission) applyGranted() else OrganicMapsBackend.onLocationPermissionChanged(true)
             } else {
@@ -165,7 +159,8 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
             if (permissionPoll == 0 || hasLocationPermission) return@LaunchedEffect
             repeat(40) {
                 delay(750)
-                if (readLocationPermission()) {
+                if (hasLocationPermission()) {
+                    locationPermissionChecked = true
                     applyGranted()
                     return@LaunchedEffect
                 }
@@ -205,6 +200,15 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
             else OrganicMapsBackend.onMapScreenHidden()
         }
 
+        fun requestLocationPermission(message: String = "Allow location in the prompt") {
+            OrganicMapsBackend.postNotice(message)
+            val launcher = permissionLauncher
+            if (launcher != null) {
+                launcher.launch()
+                permissionPoll++
+            }
+        }
+
         fun locate() {
             if (locationStatus.hasPosition) {
                 OrganicMapsBackend.onLocationPermissionChanged(hasLocationPermission)
@@ -213,8 +217,7 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
                 OrganicMapsBackend.postNotice("Finding your location…")
                 OrganicMapsBackend.locateWhenFixArrives()
             } else {
-                permissionPoll++
-                permissionLauncher?.launch()
+                requestLocationPermission("Allow location to find where you are")
             }
         }
 
@@ -308,9 +311,11 @@ class MapsHomeScreen(sealedActivity: SealedLightActivity) : SimpleLightScreen<Un
                         RouteFormContent(
                             destination = navigation.selectedPlace,
                             locationStatus = locationStatus,
+                            locationAllowed = !locationPermissionChecked || hasLocationPermission,
                             travelProfile = settings.travelProfile,
                             backendReady = projection.backendReady,
                             notice = notice,
+                            onAllowLocation = { requestLocationPermission() },
                             onProfile = { navigateTo(::TransportModeScreen) },
                             onSearch = { openSearch() },
                             onLocate = { locate() },
