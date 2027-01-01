@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2700" height="1860" viewBox="0 0 1800 1240"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#81718F"/></marker><marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#5376AA"/></marker></defs><g font-family="DejaVu Sans, Arial, sans-serif">
+<rect x="0" y="0" width="1800" height="1240" rx="0" fill="#F2EBFA" stroke="none" stroke-width="1.5"/>
+<text x="900" y="45" font-size="32" font-weight="700" fill="#30223F" text-anchor="middle">Light Organic Maps — Architecture</text>
+<text x="900" y="72" font-size="16" font-weight="400" fill="#655970" text-anchor="middle">Source-reviewed component overview  ·  main @ fe4cc84</text>
+<rect x="300" y="100" width="960" height="150" rx="22" fill="#DCE6FB" stroke="#9FAED3" stroke-width="1.5"/>
+<text x="324" y="132" font-size="22" font-weight="700" fill="#385485" text-anchor="start">tool  ·  Light SDK sandbox</text>
+<rect x="320" y="151" width="340" height="72" rx="12" fill="#F2F5FE" stroke="#A9B8DA" stroke-width="1.5"/>
+<text x="490" y="180" font-size="19" font-weight="700" fill="#293A5C" text-anchor="middle">MapsHomeScreen / screens</text>
+<text x="490" y="204" font-size="16" font-weight="400" fill="#53627D" text-anchor="middle">Compose + Light UI</text>
+<rect x="690" y="151" width="280" height="72" rx="12" fill="#F2F5FE" stroke="#A9B8DA" stroke-width="1.5"/>
+<text x="830" y="175" font-size="19" font-weight="700" fill="#293A5C" text-anchor="middle">ToolEntryPoint</text>
+<text x="830" y="194" font-size="14" font-weight="400" fill="#53627D" text-anchor="middle">onToolCreate()</text>
+<text x="830" y="212" font-size="12" font-weight="400" fill="#53627D" text-anchor="middle">Registers car handler at process start</text>
+<rect x="1000" y="151" width="240" height="72" rx="12" fill="#F2F5FE" stroke="#A9B8DA" stroke-width="1.5"/>
+<text x="1120" y="175" font-size="20" font-weight="700" fill="#293A5C" text-anchor="middle">MapsCarApp</text>
+<text x="1120" y="195" font-size="13" font-weight="400" fill="#53627D" text-anchor="middle">Light Car protocol handler</text>
+<text x="1120" y="212" font-size="13" font-weight="400" fill="#53627D" text-anchor="middle">onServiceCreated()</text>
+<rect x="1291" y="142" width="226" height="90" rx="12" fill="#E7EDFC" stroke="#A9B8DA" stroke-width="1.5"/>
+<text x="1404" y="166" font-size="18" font-weight="700" fill="#293A5C" text-anchor="middle">LightCarAppService</text>
+<text x="1404" y="187" font-size="12" font-weight="400" fill="#53627D" text-anchor="middle">Light SDK client · bound service</text>
+<text x="1404" y="208" font-size="12" font-weight="400" fill="#53627D" text-anchor="middle">Dispatch requests / send replies</text>
+<rect x="40" y="151" width="208" height="72" rx="12" fill="#FAF7FD" stroke="#BDB1CD" stroke-width="1.5"/>
+<text x="144" y="180" font-size="19" font-weight="700" fill="#453954" text-anchor="middle">LightOS</text>
+<text x="144" y="203" font-size="15" font-weight="400" fill="#655970" text-anchor="middle">Permission prompt</text>
+<rect x="1568" y="151" width="192" height="72" rx="12" fill="#FAF7FD" stroke="#BDB1CD" stroke-width="1.5"/>
+<text x="1664" y="180" font-size="19" font-weight="700" fill="#453954" text-anchor="middle">Light Car</text>
+<text x="1664" y="203" font-size="15" font-weight="400" fill="#655970" text-anchor="middle">External car app</text>
+<path d="M320 188 H248" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="284" y="174" font-size="12" font-weight="400" fill="#655970" text-anchor="middle">request</text>
+<path d="M1568 173 H1517" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1517 207 H1568" fill="none" stroke="#5376AA" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<path d="M1291 173 H1240" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1240 207 H1291" fill="none" stroke="#5376AA" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<text x="1542" y="159" font-size="10" font-weight="400" fill="#655970" text-anchor="middle">request</text>
+<text x="1542" y="221" font-size="10" font-weight="400" fill="#5376AA" text-anchor="middle">reply</text>
+<text x="1266" y="164" font-size="10" font-weight="400" fill="#655970" text-anchor="middle">call</text>
+<text x="1266" y="222" font-size="10" font-weight="400" fill="#5376AA" text-anchor="middle">state</text>
+<rect x="40" y="290" width="1720" height="643" rx="22" fill="#F6E5DB" stroke="#D2AF96" stroke-width="1.5"/>
+<text x="64" y="323" font-size="22" font-weight="700" fill="#805638" text-anchor="start">maps-backend  ·  Android library</text>
+<rect x="510" y="345" width="650" height="80" rx="13" fill="#FFF9F4" stroke="#C39B80" stroke-width="2"/>
+<text x="835" y="377" font-size="24" font-weight="700" fill="#543C34" text-anchor="middle">OrganicMapsBackend</text>
+<text x="835" y="402" font-size="15" font-weight="400" fill="#715D56" text-anchor="middle">Controller orchestration  ·  initialize() from either startup path</text>
+<rect x="1220" y="345" width="500" height="80" rx="13" fill="#FFF9F4" stroke="#C39B80" stroke-width="2"/>
+<text x="1470" y="377" font-size="22" font-weight="700" fill="#543C34" text-anchor="middle">Backend state</text>
+<text x="1470" y="402" font-size="16" font-weight="400" fill="#715D56" text-anchor="middle">Full MapsSnapshot + 9 derived state flows</text>
+<path d="M540 223 V275 H660 V345" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="552" y="270" font-size="14" font-weight="400" fill="#655970" text-anchor="start">commands</text>
+<path d="M830 223 V345" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="843" y="280" font-size="14" font-weight="400" fill="#655970" text-anchor="start">initialize()</text>
+<path d="M1075 223 V275 H1030 V345" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="1087" y="269" font-size="13" font-weight="400" fill="#655970" text-anchor="start">commands +</text>
+<text x="1087" y="285" font-size="13" font-weight="400" fill="#655970" text-anchor="start">initialize() on service creation</text>
+<path d="M1160 385 H1220" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1470 345 V252 H1188 V223" fill="none" stroke="#5376AA" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<text x="1328" y="245" font-size="13" font-weight="400" fill="#5376AA" text-anchor="middle">Reads latest snapshot on request</text>
+<path d="M1680 345 V307 H1778 V94 H675 V235 H620 V223" fill="none" stroke="#5376AA" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#blue)"/>
+<text x="900" y="89" font-size="13" font-weight="400" fill="#5376AA" text-anchor="middle">Phone screens collect narrow flows</text>
+<rect x="64" y="345" width="390" height="80" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="259" y="375" font-size="20" font-weight="700" fill="#543C34" text-anchor="middle">OrganicMapHostHolder</text>
+<text x="259" y="400" font-size="13" font-weight="400" fill="#715D56" text-anchor="middle">OrganicMapHost · shared MapView + MapController</text>
+<path d="M400 223 V266 H475 V385 H454" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="400" y="258" font-size="14" font-weight="400" fill="#655970" text-anchor="start">phone map</text>
+<path d="M835 425 V461" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="64" y="461" width="1656" height="38" rx="9" fill="#EBD4C6" stroke="#CEAA94" stroke-width="1.5"/>
+<text x="892" y="486" font-size="17" font-weight="700" fill="#795039" text-anchor="middle">Controller / helper ownership and coordination by OrganicMapsBackend</text>
+<rect x="64" y="520" width="408" height="156" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="80" y="548" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Location</text>
+<text x="80" y="576" font-size="20" font-weight="700" fill="#302A3C" text-anchor="start">LocationController</text>
+<text x="80" y="603" font-size="16" font-weight="400" fill="#302A3C" text-anchor="start">Permission status and device fixes</text>
+<text x="80" y="631" font-size="15" font-weight="400" fill="#5F5665" text-anchor="start">Uses Organic Maps LocationHelper</text>
+<rect x="480" y="520" width="408" height="156" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="496" y="548" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Place search and history</text>
+<text x="496" y="576" font-size="20" font-weight="700" fill="#302A3C" text-anchor="start">SearchController</text>
+<text x="496" y="602" font-size="14" font-weight="400" fill="#302A3C" text-anchor="start">Selected place → backend.rememberPlace()</text>
+<text x="496" y="628" font-size="17" font-weight="700" fill="#302A3C" text-anchor="start">Backend-owned PlaceStore</text>
+<text x="496" y="651" font-size="14" font-weight="400" fill="#5F5665" text-anchor="start">Recents / favorites via SharedPreferences</text>
+<rect x="896" y="520" width="408" height="156" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="912" y="548" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Routing and route steps</text>
+<text x="912" y="571" font-size="20" font-weight="700" fill="#302A3C" text-anchor="start">RouteController</text>
+<text x="912" y="598" font-size="15" font-weight="700" fill="#302A3C" text-anchor="start">RouteStepProbe → RouteProbeSampler</text>
+<text x="912" y="625" font-size="16" font-weight="700" fill="#302A3C" text-anchor="start">RouteGuidance (shared helper)</text>
+<text x="912" y="651" font-size="14" font-weight="400" fill="#5F5665" text-anchor="start">Planning, restoration and live guidance</text>
+<rect x="1312" y="520" width="408" height="156" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="1328" y="548" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Offline regions</text>
+<text x="1328" y="576" font-size="18" font-weight="700" fill="#302A3C" text-anchor="start">OfflineRegionController</text>
+<text x="1328" y="603" font-size="17" font-weight="700" fill="#302A3C" text-anchor="start">→ MapsDownloadService</text>
+<text x="1328" y="630" font-size="14" font-weight="400" fill="#5F5665" text-anchor="start">MapManager: download / retry / update</text>
+<text x="1328" y="654" font-size="14" font-weight="400" fill="#5F5665" text-anchor="start">Controller also lists/removes regions</text>
+<rect x="64" y="702" width="408" height="177" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="80" y="730" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Car commands and projection</text>
+<text x="80" y="754" font-size="19" font-weight="700" fill="#302A3C" text-anchor="start">CarCommandController</text>
+<text x="80" y="781" font-size="19" font-weight="700" fill="#302A3C" text-anchor="start">CarProjectionController</text>
+<text x="80" y="808" font-size="18" font-weight="700" fill="#302A3C" text-anchor="start">→ CarMapProjector</text>
+<text x="80" y="835" font-size="15" font-weight="400" fill="#5F5665" text-anchor="start">Off-screen JPEG renderer</text>
+<text x="80" y="858" font-size="14" font-weight="400" fill="#5F5665" text-anchor="start">Coordinates phone surface ownership</text>
+<rect x="480" y="702" width="408" height="177" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="496" y="730" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Background navigation</text>
+<text x="496" y="757" font-size="18" font-weight="700" fill="#302A3C" text-anchor="start">BackgroundServiceController</text>
+<text x="496" y="786" font-size="18" font-weight="700" fill="#302A3C" text-anchor="start">→ MapsForegroundService</text>
+<text x="496" y="821" font-size="15" font-weight="400" fill="#302A3C" text-anchor="start">Location foreground service for</text>
+<text x="496" y="844" font-size="15" font-weight="400" fill="#302A3C" text-anchor="start">active navigation or car projection</text>
+<rect x="896" y="702" width="408" height="177" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="912" y="730" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Voice guidance</text>
+<text x="912" y="757" font-size="20" font-weight="700" fill="#302A3C" text-anchor="start">VoiceGuidanceController</text>
+<text x="912" y="790" font-size="17" font-weight="700" fill="#302A3C" text-anchor="start">Framework → TtsPlayer</text>
+<text x="912" y="821" font-size="15" font-weight="400" fill="#5F5665" text-anchor="start">Spoken directions via Android TTS</text>
+<rect x="1312" y="702" width="408" height="177" rx="13" fill="#FDF7F1" stroke="#D5B49E" stroke-width="1.5"/>
+<text x="1328" y="730" font-size="18" font-weight="700" fill="#805C45" text-anchor="start">Map appearance</text>
+<text x="1328" y="757" font-size="20" font-weight="700" fill="#302A3C" text-anchor="start">MapStyleController</text>
+<text x="1328" y="790" font-size="17" font-weight="400" fill="#302A3C" text-anchor="start">Phone and car map styles</text>
+<text x="1328" y="821" font-size="15" font-weight="400" fill="#5F5665" text-anchor="start">Applies Organic Maps MapStyle</text>
+<text x="892" y="909" font-size="17" font-weight="700" fill="#795039" text-anchor="middle">Backend services and map hosts call into the local Organic Maps SDK</text>
+<path d="M900 933 V978" fill="none" stroke="#81718F" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="40" y="978" width="1720" height="175" rx="22" fill="#DDEDE2" stroke="#9ABBAB" stroke-width="1.5"/>
+<text x="64" y="1010" font-size="22" font-weight="700" fill="#3E6652" text-anchor="start">third_party/organicmaps  ·  local SDK, native engine and assets</text>
+<rect x="64" y="1027" width="1125" height="103" rx="12" fill="#F3F9F4" stroke="#A8C6B4" stroke-width="1.5"/>
+<text x="82" y="1056" font-size="23" font-weight="700" fill="#385E49" text-anchor="start">:om:sdk</text>
+<text x="82" y="1084" font-size="17" font-weight="400" fill="#385E49" text-anchor="start">SearchEngine  ·  RoutingController  ·  Framework  ·  MapManager  ·  LocationHelper</text>
+<text x="82" y="1109" font-size="17" font-weight="400" fill="#385E49" text-anchor="start">MapView  ·  MapController  ·  TtsPlayer  ·  native rendering</text>
+<rect x="1210" y="1027" width="240" height="103" rx="12" fill="#F3F9F4" stroke="#A8C6B4" stroke-width="1.5"/>
+<text x="1330" y="1067" font-size="17" font-weight="700" fill="#385E49" text-anchor="middle">:om:location-core</text>
+<text x="1330" y="1093" font-size="14" font-weight="400" fill="#385E49" text-anchor="middle">Location integration</text>
+<rect x="1472" y="1027" width="248" height="103" rx="12" fill="#F3F9F4" stroke="#A8C6B4" stroke-width="1.5"/>
+<text x="1596" y="1067" font-size="20" font-weight="700" fill="#385E49" text-anchor="middle">:om:world</text>
+<text x="1596" y="1093" font-size="14" font-weight="400" fill="#385E49" text-anchor="middle">Bundled world maps</text>
+<text x="64" y="1192" font-size="16" font-weight="700" fill="#4C4860" text-anchor="start">Device location → LocationHelper → LocationController</text>
+<text x="920" y="1192" font-size="16" font-weight="700" fill="#4C4860" text-anchor="start">MapsDownloadService → MapManager → offline map files</text>
+<text x="64" y="1218" font-size="13" font-weight="400" fill="#5376AA" text-anchor="start">JPEG: CarMapProjector → CarProjectionController → backend frame accessor → MapsCarApp (read separately on request)</text>
+<text x="1736" y="1218" font-size="14" font-weight="400" fill="#655970" text-anchor="end">Arrows: data, commands and SDK calls  ·  grouped cards: responsibilities</text>
+</g></svg>

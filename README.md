@@ -64,24 +64,9 @@ screen.
 
 ## Architecture
 
-```
-+---------------------------------------------------------------+
-| tool (Light SDK sandbox)                                      |
-|   MapsHomeScreen (Compose + Light UI)   MapsCarApp (handler)  |
-+------------------------------+--------------------------------+
-                               |
-+------------------------------+--------------------------------+
-| maps-backend (Android library)                                |
-|   OrganicMapsBackend: StateFlow<MapsSnapshot>                 |
-|   search, recents, regions, routing, guidance, car commands   |
-|   OrganicMapHost: shared MapView + MapController              |
-+------------------------------+--------------------------------+
-                               |
-+------------------------------+--------------------------------+
-| third_party/organicmaps                                       |
-|   :om:sdk  :om:location-core  :om:world                       |
-+---------------------------------------------------------------+
-```
+[![Light Organic Maps Architecture](docs/images/light-organic-maps-architecture.svg)](docs/images/light-organic-maps-architecture.svg?raw=true)
+
+*Click the diagram to view it at full size.*
 
 - `tool` is the Compose UI and the Light Car handler. The Light SDK plugin
   validates its sources, so it does not import Android `Context` or Organic
