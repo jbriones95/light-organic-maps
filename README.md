@@ -64,7 +64,7 @@ screen.
 
 ## Architecture
 
-[![Light Organic Maps Architecture](docs/images/light-organic-maps-architecture.svg)](docs/images/light-organic-maps-architecture.svg)
+[![Light Organic Maps Architecture](docs/images/light-organic-maps-architecture.svg)](docs/images/light-organic-maps-architecture.svg?raw=true)
 
 *Click the diagram to view it at full size.*
 
